@@ -17,7 +17,8 @@ const API: &str = "https://api.github.com/repos/KekkoTech-Software";
 
 fn curl() -> Command {
     let mut c = Command::new("curl");
-    c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--connect-timeout", "20"]);
+    // No --retry: with it, the curl of some macOS versions exits with 0 on errors.
+    c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20"]);
     c.args(["-A", concat!("spark/", env!("CARGO_PKG_VERSION"))]);
     c.stdin(Stdio::null()).stderr(Stdio::piped());
     c

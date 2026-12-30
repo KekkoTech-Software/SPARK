@@ -14,9 +14,9 @@
     New-Item -ItemType Directory -Force $dir | Out-Null
 
     Write-Host "  > Downloading $file"
-    curl.exe -fsSL --retry 3 -o $new "$base/$file"
+    curl.exe -fsSL -o $new "$base/$file"
     if ($LASTEXITCODE -ne 0) { throw 'download failed' }
-    $sums = curl.exe -fsSL --retry 3 "$base/SHA256SUMS"
+    $sums = curl.exe -fsSL "$base/SHA256SUMS"
     if ($LASTEXITCODE -ne 0) { throw 'download failed' }
     $want = $sums | ForEach-Object { $hash, $name = $_ -split '\s+'; if ($name -eq $file) { $hash } }
     if (-not $want -or (Get-FileHash $new -Algorithm SHA256).Hash -ne $want) {

@@ -100,6 +100,7 @@ jobs:
       - run: cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS . && cat SHA256SUMS
       - run: |
           pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" && exit 0 # published by hand
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "SPARK ${GITHUB_REF_NAME#v}" --generate-notes $pre
         env:
           GH_TOKEN: ${{ github.token }}

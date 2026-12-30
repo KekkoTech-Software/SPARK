@@ -37,8 +37,9 @@ main() {
     trap 'rm -rf "$tmp"' EXIT
 
     step "Downloading $file"
-    curl -fsSL --retry 3 -o "$tmp/$file" "$base/$file" || fail "download failed"
-    curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || fail "download failed"
+    # No --retry: with it, the curl of some macOS versions exits with 0 on errors.
+    curl -fsSL -o "$tmp/$file" "$base/$file" || fail "download failed"
+    curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || fail "download failed"
     want=$(awk -v f="$file" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
     if command -v sha256sum >/dev/null; then
         got=$(sha256sum "$tmp/$file")
