@@ -210,6 +210,8 @@ fn run() -> Res<()> {
     let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
     match args.as_slice() {
         ["-h" | "--help" | "help"] => help(),
+        // For the installers: the logo lives in one place only.
+        ["banner"] => ui::banner(),
         ["-V" | "--version"] => println!("spark {}", env!("CARGO_PKG_VERSION")),
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),

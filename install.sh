@@ -18,7 +18,6 @@ fail() { echo "  $(c 203 '✗') $*" >&2; exit 1; }
 # All in a function: an interrupted download never runs half a script.
 main() {
     base=${SPARK_BASE:-https://github.com/KekkoTech-Software/SPARK/releases/latest/download}
-    printf '\n  %s\n\n' "$(c 220 '⚡ SPARK') Software Packages And Releases Keeper for KekkoTech"
     case $(uname -s) in
         Darwin) os=macos ;;
         Linux) os=linux ;;
@@ -51,6 +50,7 @@ main() {
     mkdir -p "$dir"
     chmod 755 "$tmp/$file"
     mv -f "$tmp/$file" "$dir/spark"
+    "$dir/spark" banner
     ok "$("$dir/spark" --version) installed in $dir"
 
     case ":$PATH:" in

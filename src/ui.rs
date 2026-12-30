@@ -8,13 +8,22 @@ use std::io::{IsTerminal, Write, stdout};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-const LOGO: [&str; 6] = [
+const SPARK: [&str; 6] = [
     "███████╗██████╗  █████╗ ██████╗ ██╗  ██╗",
     "██╔════╝██╔══██╗██╔══██╗██╔══██╗██║ ██╔╝",
     "███████╗██████╔╝███████║██████╔╝█████╔╝ ",
     "╚════██║██╔═══╝ ██╔══██║██╔══██╗██╔═██╗ ",
     "███████║██║     ██║  ██║██║  ██║██║  ██╗",
     "╚══════╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝",
+];
+
+const KEKKOTECH: [&str; 6] = [
+    "██╗  ██╗███████╗██╗  ██╗██╗  ██╗ ██████╗ ████████╗███████╗ ██████╗██╗  ██╗",
+    "██║ ██╔╝██╔════╝██║ ██╔╝██║ ██╔╝██╔═══██╗╚══██╔══╝██╔════╝██╔════╝██║  ██║",
+    "█████╔╝ █████╗  █████╔╝ █████╔╝ ██║   ██║   ██║   █████╗  ██║     ███████║",
+    "██╔═██╗ ██╔══╝  ██╔═██╗ ██╔═██╗ ██║   ██║   ██║   ██╔══╝  ██║     ██╔══██║",
+    "██║  ██╗███████╗██║  ██╗██║  ██╗╚██████╔╝   ██║   ███████╗╚██████╗██║  ██║",
+    "╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝    ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝",
 ];
 
 /// Ember to spark, in the 256 colors every terminal has.
@@ -82,20 +91,24 @@ fn fire(text: &str) -> String {
 }
 
 pub fn banner() {
-    println!();
-    if fancy() {
-        for line in LOGO {
-            println!("  {}", fire(line));
-        }
-    } else {
-        println!("  SPARK");
-    }
+    let width = KEKKOTECH[0].chars().count();
+    let center = |text: &str| " ".repeat(2 + (width - text.chars().count()) / 2);
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-    println!("  {}  {}\n", paint(GRAY, "Software Packages And Releases Keeper for KekkoTech"), paint(ORANGE, &version));
+    println!();
+    if !fancy() {
+        println!("  SPARK {version}\n  Software Packages And Releases Keeper for KekkoTech\n");
+        return;
+    }
+    SPARK.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
+    let tagline = "Software Packages And Releases Keeper";
+    println!("\n{}{}", center(tagline), bold(TEXT, tagline));
+    println!("{}{}\n", center("for"), paint(GRAY, "for"));
+    KEKKOTECH.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
+    println!("{}{}\n", center(&version), paint(GRAY, &version));
 }
 
 pub fn title(text: &str, detail: &str) {
-    println!("\n  {} {}  {}", bold(YELLOW, "⚡"), bold(TEXT, text), paint(ORANGE, detail));
+    println!("\n  {}  {}", bold(ORANGE, text), paint(YELLOW, detail));
 }
 
 pub fn ok(text: &str) {

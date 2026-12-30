@@ -13,8 +13,6 @@
     $new = Join-Path $dir 'spark.download'
     New-Item -ItemType Directory -Force $dir | Out-Null
 
-    Write-Host "`n  SPARK" -ForegroundColor Yellow -NoNewline
-    Write-Host " Software Packages And Releases Keeper for KekkoTech`n"
     Write-Host "  > Downloading $file"
     curl.exe -fsSL --retry 3 -o $new "$base/$file"
     if ($LASTEXITCODE -ne 0) { throw 'download failed' }
@@ -27,6 +25,7 @@
     }
     $exe = Join-Path $dir 'spark.exe'
     Move-Item -Force $new $exe
+    & $exe banner
     Write-Host "  + $(& $exe --version) installed in $dir" -ForegroundColor Green
 
     # Through the registry and unexpanded: SetEnvironmentVariable would turn the
