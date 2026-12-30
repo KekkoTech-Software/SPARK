@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 KekkoTech Software
+//
+// system.rs: what is installed and how to install it, system by system.
+// Every branch compiles everywhere (`cfg!`, not `#[cfg]`), so a mistake in the
+// Windows one shows up on a Mac too.
+
+use crate::{Kind, Product, Res, net, parse, ui};
+use semver::Version;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const ARM: bool = cfg!(target_arch = "aarch64");
+const VERSION_FILE: &str = ".spark-version";
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
+}
+
+/// The output of a command, if it succeeded.
+fn output(program: impl AsRef<OsStr>, args: &[&str]) -> Option<String> {
+    let r = Command::new(program).args(args).output().ok()?;
+    r.status.success().then(|| String::from_utf8_lossy(&r.stdout).into_owned())
+}
+
+/// Runs a command that can talk to the user.
+fn run(c: &mut Command) -> Res<()> {
+    let name = c.get_program().to_string_lossy().into_owned();
+    match c.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{name} failed ({s})")),
+        Err(e) => Err(format!("cannot run {name}: {e}")),
+    }
+}
+
+fn io<T>(what: &str, r: std::io::Result<T>) -> Res<T> {
+    r.map_err(|e| format!("{what}: {e}"))
+}
+
+/// A temporary folder only we can read, deleted at the end.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Res<Self> {
+        let dir = std::env::temp_dir().join(format!("spark-{}", std::process::id()));
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Fails if it exists: nobody can prepare it for us.
+        io("temporary folder", builder.create(&dir))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn package(p: &Product) -> String {
+    format!("kts-{}", p.id)
+}
+
+fn cargo() -> PathBuf {
+    let c = home().join(".cargo/bin").join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
+    if c.exists() { c } else { "cargo".into() }
+}
+
+fn uses_deb() -> bool {
+    Path::new("/usr/bin/dpkg").exists() && Path::new("/usr/bin/apt-get").exists()
+}
+
+fn mac_app(p: &Product) -> PathBuf {
+    let name = format!("{}.app", p.name);
+    let mine = home().join("Applications").join(&name);
+    let shared = Path::new("/Applications").join(&name);
+    let writable = || output("test", &["-w", "/Applications"]).is_some();
+    if shared.exists() || (!mine.exists() && writable()) { shared } else { mine }
+}
+
+/// Where applications go on the Linux systems without .deb packages.
+fn linux_dir(p: &Product) -> PathBuf {
+    home().join(".local/share/spark").join(p.id)
+}
+
+pub fn installed(p: &Product) -> Res<Option<Version>> {
+    let text = match p.kind {
+        Kind::Spark => Some(env!("CARGO_PKG_VERSION").to_string()),
+        Kind::Crate => output(cargo(), &["install", "--list"]).and_then(|t| from_cargo(&t, p.source)),
+        Kind::App if cfg!(target_os = "macos") => {
+            let info = mac_app(p).join("Contents/Info.plist");
+            output("plutil", &["-extract", "CFBundleShortVersionString", "raw", &info.to_string_lossy()])
+        }
+        Kind::App if cfg!(windows) => output("powershell", &["-NoProfile", "-Command", REGISTRY])
+            .ok_or("cannot read the Windows registry")
+            .map(|t| from_registry(&t, p.name))?,
+        // The "-" of a version is "~" in a .deb package.
+        Kind::App => output("dpkg-query", &["-W", "-f=${db:Status-Status} ${Version}", &package(p)])
+            .and_then(|t| t.strip_prefix("installed ").map(|v| v.replace('~', "-")))
+            .or_else(|| fs::read_to_string(linux_dir(p).join(VERSION_FILE)).ok()),
+    };
+    match text {
+        None => Ok(None),
+        Some(t) => parse(&t).map(Some).ok_or_else(|| format!("unreadable installed version ({})", t.trim())),
+    }
+}
+
+fn from_cargo(text: &str, name: &str) -> Option<String> {
+    let rest = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(" v"))?;
+    Some(rest.split([' ', ':']).next()?.to_string())
+}
+
+const REGISTRY: &str = r"$ErrorActionPreference='SilentlyContinue'
+Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName } | ForEach-Object { $_.DisplayName + '|' + $_.DisplayVersion }
+exit 0";
+
+/// electron-builder writes "Blueprint 2026.2.1" as the name, and the version apart.
+fn from_registry(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (n, v) = line.trim().rsplit_once('|')?;
+        (n == name || n.strip_prefix(name)? == format!(" {v}")).then(|| v.to_string())
+    })
+}
+
+/// An open application is left alone: there could be a match going on.
+fn is_open(p: &Product) -> bool {
+    if cfg!(windows) {
+        let filter = format!("IMAGENAME eq {}.exe", p.name);
+        return output("tasklist", &["/NH", "/FO", "CSV", "/FI", &filter]).is_some_and(|t| t.contains(".exe"));
+    }
+    let dirs = if cfg!(target_os = "macos") {
+        vec![format!("{}/Contents/MacOS/", mac_app(p).display())]
+    } else {
+        vec![format!("/opt/{}/", p.name), format!("{}/", linux_dir(p).display())]
+    };
+    dirs.iter().any(|d| output("pgrep", &["-f", &format!("^{d}")]).is_some())
+}
+
+/// The package of an application for this system and this processor.
+fn app_file(p: &Product, v: &Version) -> String {
+    let k = package(p);
+    if cfg!(target_os = "macos") {
+        format!("{}-{v}-mac.zip", p.name.replace(' ', "-"))
+    } else if cfg!(windows) {
+        format!("KTS.{}.Setup.exe", p.name.replace(' ', "."))
+    } else if uses_deb() {
+        format!("{k}_{v}_{}.deb", if ARM { "arm64" } else { "amd64" })
+    } else {
+        format!("{k}-{v}{}.tar.gz", if ARM { "-arm64" } else { "" })
+    }
+}
+
+pub fn install(p: &Product, v: &Version) -> Res<()> {
+    match p.kind {
+        Kind::Crate => {
+            let c = cargo();
+            if output(&c, &["--version"]).is_none() {
+                return Err(format!("{} is built with Rust, missing here: get it from https://rustup.rs", p.name));
+            }
+            ui::step("Building with cargo");
+            run(Command::new(c).args(["install", "--locked", "--force", p.source, "--version", &v.to_string()]))
+        }
+        Kind::Spark => {
+            let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
+            let name = format!("spark-{os}-{}{}", if ARM { "arm64" } else { "x64" }, std::env::consts::EXE_SUFFIX);
+            let temp = Temp::new()?;
+            replace_self(&net::download(p, v, &name, &temp.0)?)
+        }
+        Kind::App => install_app(p, v),
+    }
+}
+
+fn install_app(p: &Product, v: &Version) -> Res<()> {
+    let close_it = || Err(format!("{} is open: close it and try again", p.name));
+    if is_open(p) {
+        return close_it();
+    }
+    let temp = Temp::new()?;
+    let file = net::download(p, v, &app_file(p, v), &temp.0)?;
+    // A download takes time: it could have been opened in the meantime.
+    if is_open(p) {
+        return close_it();
+    }
+    if cfg!(target_os = "linux") && uses_deb() {
+        let root = output("id", &["-u"]).is_some_and(|u| u.trim() == "0");
+        let mut c = Command::new(if root { "apt-get" } else { "sudo" });
+        if !root {
+            ui::step("Installing a package takes your administrator password");
+            c.arg("apt-get");
+        }
+        return run(c.args(["install", "-y", "--allow-downgrades"]).arg(&file));
+    }
+    ui::spin("Installing", || {
+        if cfg!(target_os = "macos") {
+            let app = mac_app(p);
+            let staging = beside(&app, "new")?;
+            run(Command::new("ditto").arg("-xk").arg(&file).arg(&staging))?;
+            swap(&staging.join(app.file_name().unwrap()), &app)?;
+            let _ = fs::remove_dir_all(staging);
+            Ok(())
+        } else if cfg!(windows) {
+            run(Command::new(&file).arg("/S"))
+        } else {
+            install_tar(p, v, &file)
+        }
+    })
+}
+
+fn install_tar(p: &Product, v: &Version, file: &Path) -> Res<()> {
+    let dir = linux_dir(p);
+    let k = package(p);
+    let staging = beside(&dir, "new")?;
+    io("folder", fs::create_dir_all(&staging))?;
+    run(Command::new("tar").arg("-xzf").arg(file).arg("-C").arg(&staging).arg("--strip-components=1"))?;
+    io("version", fs::write(staging.join(VERSION_FILE), v.to_string()))?;
+    swap(&staging, &dir)?;
+    // Menu entry, with the scheme that leads back to the app after the login.
+    let menu = home().join(".local/share/applications");
+    io("menu", fs::create_dir_all(&menu))?;
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %U\nTerminal=false\nMimeType=x-scheme-handler/kts-{};\n",
+        p.name,
+        dir.join(&k).display(),
+        p.id.replace('-', "")
+    );
+    io("menu", fs::write(menu.join(format!("{k}.desktop")), entry))?;
+    let _ = output("update-desktop-database", &[&menu.to_string_lossy()]);
+    Ok(())
+}
+
+/// A hidden path beside `dir`, so that swapping them is a plain rename.
+fn beside(dir: &Path, what: &str) -> Res<PathBuf> {
+    let name = format!(".{}.{what}", dir.file_name().unwrap().to_string_lossy());
+    let path = dir.with_file_name(name);
+    if path.exists() {
+        io("leftovers of an interrupted installation", fs::remove_dir_all(&path))?;
+    }
+    io("folder", fs::create_dir_all(path.parent().unwrap()))?;
+    Ok(path)
+}
+
+/// Puts `new` in the place of `dir`. If it fails, the old one comes back.
+fn swap(new: &Path, dir: &Path) -> Res<()> {
+    if !new.exists() {
+        return Err("the package does not contain the application".into());
+    }
+    if !dir.exists() {
+        return io("installation", fs::rename(new, dir));
+    }
+    let old = beside(dir, "old")?;
+    io("cannot move the installed version", fs::rename(dir, &old))?;
+    if let Err(e) = fs::rename(new, dir) {
+        io("cannot restore the installed version", fs::rename(&old, dir))?;
+        return Err(format!("installation: {e}"));
+    }
+    let _ = fs::remove_dir_all(old);
+    Ok(())
+}
+
+/// The old executable, that Windows does not delete while it runs.
+fn old_self(me: &Path) -> PathBuf {
+    me.with_extension("old")
+}
+
+fn replace_self(new: &Path) -> Res<()> {
+    let me = io("executable", std::env::current_exe())?;
+    let me = if cfg!(windows) { me } else { io("executable", fs::canonicalize(me))? };
+    let ready = me.with_file_name(format!("spark-new{}", std::env::consts::EXE_SUFFIX));
+    io("copy of SPARK", fs::copy(new, &ready))?;
+    #[cfg(unix)]
+    io("permissions", fs::set_permissions(&ready, std::os::unix::fs::PermissionsExt::from_mode(0o755)))?;
+    // Before taking over, the new one has to run on this computer.
+    if output(&ready, &["--version"]).is_none() {
+        let _ = fs::remove_file(&ready);
+        return Err("the new version does not run on this system, keeping the current one".into());
+    }
+    if cfg!(windows) {
+        let old = old_self(&me);
+        let _ = fs::remove_file(&old);
+        io("SPARK", fs::rename(&me, &old))?;
+        if let Err(e) = fs::rename(&ready, &me) {
+            io("cannot restore SPARK", fs::rename(&old, &me))?;
+            return Err(format!("SPARK: {e}"));
+        }
+        return Ok(());
+    }
+    io("SPARK", fs::rename(&ready, &me))
+}
+
+pub fn clean_up() {
+    if cfg!(windows)
+        && let Ok(me) = std::env::current_exe()
+    {
+        let _ = fs::remove_file(old_self(&me));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_installed_versions() {
+        let c = "other v1.0.0:\n    other\nkts-arianna v0.1.0 (/x/arianna):\n    ari\n";
+        assert_eq!(from_cargo(c, "kts-arianna").as_deref(), Some("0.1.0"));
+        assert_eq!(from_cargo(c, "kts"), None);
+        let r = "Blueprint Reader 9.0|9.0\r\nBlueprint 2026.3.0-beta.2|2026.3.0-beta.2\r\n";
+        assert_eq!(from_registry(r, "Blueprint").as_deref(), Some("2026.3.0-beta.2"));
+        assert_eq!(from_registry(r, "Spiker Scoresheet"), None);
+    }
+
+    #[test]
+    fn swaps_and_keeps_the_old_one_on_failure() {
+        let temp = Temp::new().unwrap();
+        let (dir, new) = (temp.0.join("app"), temp.0.join("n"));
+        for (d, text) in [(&dir, "1"), (&new, "2")] {
+            fs::create_dir(d).unwrap();
+            fs::write(d.join("v"), text).unwrap();
+        }
+        swap(&new, &dir).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("v")).unwrap(), "2");
+        assert!(!new.exists() && !temp.0.join(".app.old").exists());
+        assert!(swap(&new, &dir).is_err());
+        assert!(dir.exists());
+    }
+}

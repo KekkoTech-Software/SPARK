@@ -1,0 +1,157 @@
+```
+███████╗██████╗  █████╗ ██████╗ ██╗  ██╗
+██╔════╝██╔══██╗██╔══██╗██╔══██╗██║ ██╔╝
+███████╗██████╔╝███████║██████╔╝█████╔╝
+╚════██║██╔═══╝ ██╔══██║██╔══██╗██╔═██╗
+███████║██║     ██║  ██║██║  ██║██║  ██╗
+╚══════╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝
+```
+
+**Software Packages And Releases Keeper for KekkoTech**: one command that installs
+and updates the KekkoTech programs.
+Un solo comando che installa e aggiorna i programmi KekkoTech.
+
+[![ci](https://github.com/KekkoTech-Software/SPARK/actions/workflows/ci.yml/badge.svg)](https://github.com/KekkoTech-Software/SPARK/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/KekkoTech-Software/SPARK?color=orange)](https://github.com/KekkoTech-Software/SPARK/releases/latest)
+
+**[English](#english) · [Italiano](#italiano)**
+
+---
+
+## English
+
+### Install
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh | sh
+```
+
+**Windows 10 and 11**, from PowerShell or from the Command Prompt
+
+```powershell
+powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1 | Out-String | iex"
+```
+
+Then open a new terminal and run `spark`.
+
+### Use
+
+```
+$ spark
+
+  ╭───────────────────┬───────────────┬───────────────┬────────────────────╮
+  │ PRODUCT           │ INSTALLED     │ LATEST        │ STATUS             │
+  ├───────────────────┼───────────────┼───────────────┼────────────────────┤
+  │ spiker-scoresheet │ 2027.1.0-rc.1 │ 2027.1.0-rc.1 │ ● up to date       │
+  │ spiker-scoreboard │ 2026.2.1      │ 2026.2.2      │ ▲ update available │
+  │ blueprint         │ -             │ 2026.2.1      │ ○ not installed    │
+  │ arianna           │ 0.1.0         │ 0.1.0         │ ● up to date       │
+  │ spark             │ 0.1.0         │ 0.1.0         │ ● up to date       │
+  ╰───────────────────┴───────────────┴───────────────┴────────────────────╯
+```
+
+| Command | What it does |
+|---|---|
+| `spark` | what is installed, what can be updated |
+| `spark install blueprint` | installs the latest version for your system |
+| `spark install blueprint@2026.2.0` | installs that version, older ones too |
+| `spark update` | updates everything that is installed, SPARK included |
+| `spark update arianna spark` | updates only these |
+| `spark versions blueprint` | lists the published versions |
+
+`--beta` also considers test versions. Those who already have one keep receiving
+them, as in the applications themselves.
+
+### Products
+
+| Name | Program | Where it goes |
+|---|---|---|
+| `spiker-scoresheet` | Spiker Scoresheet | see below |
+| `spiker-scoreboard` | Spiker Scoreboard | see below |
+| `blueprint` | Blueprint | see below |
+| `arianna` | [Arianna](https://github.com/KekkoTech-Software/arianna) | cargo, it takes [Rust](https://rustup.rs) |
+| `spark` | SPARK | replaces itself |
+
+| System | Package | Folder |
+|---|---|---|
+| macOS, Apple Silicon and Intel | universal app | `/Applications`, or `~/Applications` without permission |
+| Windows x64 | installer, silent | the one of the installer |
+| Debian, Ubuntu and derived, x64 and arm64 | `.deb`, through `apt` | `/opt` |
+| Other Linux, x64 and arm64 | `.tar.gz` | `~/.local/share/spark` |
+
+### Good to know
+
+- Every download is checked against the SHA-256 published by GitHub. Without a
+  checksum, or with a different one, nothing is installed.
+- An open application is never touched: close it and try again.
+- On macOS, and on Linux without `.deb`, the old version comes back if the new
+  one cannot take its place.
+- Colors turn off with `NO_COLOR=1`, and by themselves in a pipe.
+- GitHub allows 60 requests an hour for each network. `GITHUB_TOKEN`, if set,
+  raises the limit.
+
+### Development
+
+```sh
+cargo test
+cargo run -- list
+```
+
+A new product is one line in `PRODUCTS`, in `src/main.rs`. To publish a version,
+change it in `Cargo.toml` and push the tag `vX.Y.Z`: GitHub Actions tests it on
+the three systems, builds it and publishes it.
+
+---
+
+## Italiano
+
+### Installazione
+
+**macOS e Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh | sh
+```
+
+**Windows 10 e 11**, da PowerShell o dal Prompt dei comandi
+
+```powershell
+powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1 | Out-String | iex"
+```
+
+Poi apri un nuovo terminale e scrivi `spark`.
+
+### Uso
+
+| Comando | Cosa fa |
+|---|---|
+| `spark` | cosa è installato, cosa si può aggiornare |
+| `spark install blueprint` | installa l'ultima versione adatta al tuo sistema |
+| `spark install blueprint@2026.2.0` | installa quella versione, anche più vecchia |
+| `spark update` | aggiorna tutto quello che è installato, SPARK compreso |
+| `spark update arianna spark` | aggiorna solo questi |
+| `spark versions blueprint` | elenca le versioni pubblicate |
+
+Con `--beta` si considerano anche le versioni di prova. Chi ne ha già una continua a
+riceverle, come nelle applicazioni.
+
+I prodotti sono `spiker-scoresheet`, `spiker-scoreboard`, `blueprint`, `arianna` (che
+richiede [Rust](https://rustup.rs)) e `spark`.
+
+### Da sapere
+
+- Ogni download è confrontato con l'impronta SHA-256 pubblicata da GitHub. Se manca,
+  o è diversa, non si installa niente.
+- Un'applicazione aperta non viene mai toccata: chiudila e riprova.
+- Su macOS, e su Linux senza `.deb`, se la versione nuova non riesce a prendere il
+  suo posto torna quella di prima.
+- Su Debian e Ubuntu serve la password di amministratore, perché installa `apt`.
+- I colori si spengono con `NO_COLOR=1`, e da soli quando l'uscita va in un file.
+
+---
+
+## License
+
+[GPL-2.0-only](LICENSE). Copyright &copy; 2026 KekkoTech Software.

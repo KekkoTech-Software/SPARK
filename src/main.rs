@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 KekkoTech Software
+//
+// main.rs: the commands of SPARK.
+
+mod net;
+mod system;
+mod ui;
+
+use semver::Version;
+use std::process::ExitCode;
+
+pub type Res<T> = Result<T, String>;
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Kind {
+    /// Electron application, with one package for each system.
+    App,
+    /// Rust crate, installed with cargo.
+    Crate,
+    /// This program.
+    Spark,
+}
+
+pub struct Product {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub kind: Kind,
+    /// Name on GitHub (the repository of the releases) or on crates.io.
+    pub source: &'static str,
+}
+
+/// Adding a product takes one line here.
+pub const PRODUCTS: &[Product] = &[
+    Product { id: "spiker-scoresheet", name: "Spiker Scoresheet", kind: Kind::App, source: "Spiker-Scoresheet-Releases" },
+    Product { id: "spiker-scoreboard", name: "Spiker Scoreboard", kind: Kind::App, source: "Spiker-Scoreboard-Releases" },
+    Product { id: "blueprint", name: "Blueprint", kind: Kind::App, source: "Blueprint-Releases" },
+    Product { id: "arianna", name: "Arianna", kind: Kind::Crate, source: "kts-arianna" },
+    // Last: `spark update` replaces itself once it is done with the others.
+    Product { id: "spark", name: "SPARK", kind: Kind::Spark, source: "SPARK" },
+];
+
+fn help() {
+    ui::banner();
+    let section = |name: &str| println!("  {}", ui::bold(ui::ORANGE, name));
+    let line = |left: &str, right: &str| println!("    {} {right}", ui::paint(ui::YELLOW, &format!("{left:<34}")));
+    section("COMMANDS");
+    line("spark", "what is installed, what can be updated");
+    line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
+    line("spark update [PRODUCT...]", "update everything, or only these products");
+    line("spark versions PRODUCT", "list the published versions");
+    println!();
+    section("OPTIONS");
+    line("--beta", "consider test versions too (beta, rc)");
+    line("--version", "print the version of SPARK");
+    line("--help", "print this page");
+    println!();
+    section("PRODUCTS");
+    PRODUCTS.iter().for_each(|p| line(p.id, p.name));
+    println!();
+}
+
+fn find(id: &str) -> Res<&'static Product> {
+    let id = id.to_lowercase();
+    PRODUCTS.iter().find(|p| p.id == id).ok_or_else(|| {
+        let all: Vec<_> = PRODUCTS.iter().map(|p| p.id).collect();
+        format!("unknown product: {id}. Available: {}", all.join(", "))
+    })
+}
+
+pub fn parse(text: &str) -> Option<Version> {
+    Version::parse(text.trim().trim_start_matches(['v', 'V'])).ok()
+}
+
+/// The newest version. Prereleases count when asked for, or when the installed
+/// one already is a prerelease: the same rule the applications follow.
+fn newest<'a>(versions: &'a [Version], installed: Option<&Version>, beta: bool) -> Option<&'a Version> {
+    let beta = beta || installed.is_some_and(|v| !v.pre.is_empty());
+    versions.iter().filter(|v| beta || v.pre.is_empty()).max()
+}
+
+type Status = (Res<Option<Version>>, Res<Vec<Version>>);
+
+/// Installed and published versions of every product, asked all together.
+fn status() -> Vec<Status> {
+    ui::spin("Checking for updates", || {
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> =
+                PRODUCTS.iter().map(|p| scope.spawn(|| (system::installed(p), net::versions(p)))).collect();
+            jobs.into_iter().map(|j| j.join().expect("check")).collect()
+        })
+    })
+}
+
+fn list(beta: bool) -> Res<()> {
+    ui::banner();
+    let mut problems = Vec::new();
+    let mut updates = 0;
+    let mut rows = Vec::new();
+    for (p, (installed, versions)) in PRODUCTS.iter().zip(status()) {
+        let failed = installed.is_err() || versions.is_err();
+        let mut keep = |e: String| problems.push(format!("{}: {e}", p.name));
+        let installed = installed.unwrap_or_else(|e| {
+            keep(e);
+            None
+        });
+        let versions = versions.unwrap_or_else(|e| {
+            keep(e);
+            Vec::new()
+        });
+        let latest = newest(&versions, installed.as_ref(), beta);
+        let (state, color) = match (latest, &installed) {
+            _ if failed => ("✗ not checked", ui::RED),
+            (Some(l), Some(i)) if l > i => {
+                updates += 1;
+                ("▲ update available", ui::YELLOW)
+            }
+            (_, Some(_)) => ("● up to date", ui::GREEN),
+            _ => ("○ not installed", ui::GRAY),
+        };
+        let cell = |v: Option<&Version>| v.map_or(("-".into(), ui::GRAY), |v| (v.to_string(), ui::TEXT));
+        rows.push([(p.id.into(), ui::TEXT), cell(installed.as_ref()), cell(latest), (state.into(), color)]);
+    }
+    ui::table(["PRODUCT", "INSTALLED", "LATEST", "STATUS"], &rows);
+    println!();
+    if updates > 0 {
+        ui::step(&format!("Updates available: {updates}. Run {}", ui::bold(ui::YELLOW, "spark update")));
+        println!();
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) }
+}
+
+fn install(request: &str, beta: bool) -> Res<()> {
+    let (id, wanted) = match request.split_once('@') {
+        Some((id, v)) => (id, Some(parse(v).ok_or_else(|| format!("invalid version: {v}"))?)),
+        None => (request, None),
+    };
+    let p = find(id)?;
+    let (installed, versions) = check(p)?;
+    let target = match wanted {
+        Some(v) if versions.contains(&v) => v,
+        Some(v) => return Err(format!("{} {v} does not exist. See: spark versions {}", p.name, p.id)),
+        None => {
+            let latest = newest(&versions, installed.as_ref(), beta)
+                .ok_or_else(|| format!("{} has no stable version yet, try --beta", p.name))?;
+            // Without an explicit version there is no going back.
+            installed.as_ref().filter(|i| *i > latest).unwrap_or(latest).clone()
+        }
+    };
+    if installed.as_ref() == Some(&target) {
+        ui::ok(&format!("{} {target} is already installed", p.name));
+        return Ok(());
+    }
+    apply(p, installed.as_ref(), &target)
+}
+
+fn check(p: &Product) -> Res<(Option<Version>, Vec<Version>)> {
+    ui::spin(&format!("Checking {}", p.name), || Ok((system::installed(p)?, net::versions(p)?)))
+}
+
+fn apply(p: &Product, from: Option<&Version>, to: &Version) -> Res<()> {
+    ui::title(p.name, &from.map_or(to.to_string(), |from| format!("{from} → {to}")));
+    system::install(p, to)?;
+    // An installer can end without errors and do nothing: read it back.
+    if p.kind != Kind::Spark {
+        let now = system::installed(p)?;
+        if now.as_ref() != Some(to) {
+            let now = now.map_or("nothing".into(), |v| v.to_string());
+            return Err(format!("{} was not installed: found {now} instead of {to}", p.name));
+        }
+    }
+    ui::ok(&format!("{} {to} installed", p.name));
+    Ok(())
+}
+
+fn update(p: &Product, beta: bool) -> Res<()> {
+    let (installed, versions) = check(p)?;
+    let i = installed.ok_or_else(|| format!("{} is not installed: spark install {}", p.name, p.id))?;
+    update_from(p, &i, &versions, beta)
+}
+
+fn update_from(p: &Product, installed: &Version, versions: &[Version], beta: bool) -> Res<()> {
+    match newest(versions, Some(installed), beta) {
+        Some(latest) if latest > installed => apply(p, Some(installed), latest),
+        _ => {
+            ui::ok(&format!("{} {installed} is up to date", p.name));
+            Ok(())
+        }
+    }
+}
+
+/// Goes through every item even when one fails, then reports the failure.
+fn each<T>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> Res<()>) -> Res<()> {
+    let mut failed = 0;
+    for item in items {
+        if let Err(e) = f(item) {
+            ui::error(&e);
+            failed += 1;
+        }
+    }
+    if failed == 0 { Ok(()) } else { Err(format!("failed operations: {failed}")) }
+}
+
+fn run() -> Res<()> {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let before = args.len();
+    args.retain(|a| a != "--beta");
+    let beta = args.len() != before;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
+    match args.as_slice() {
+        ["-h" | "--help" | "help"] => help(),
+        ["-V" | "--version"] => println!("spark {}", env!("CARGO_PKG_VERSION")),
+        [first, ..] if first.starts_with('-') => return see_help("unknown option"),
+        [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
+        [] | ["list"] => list(beta)?,
+        ["install", names @ ..] if !names.is_empty() => each(names, |n| install(n, beta))?,
+        ["update"] => each(PRODUCTS.iter().zip(status()), |(p, (installed, versions))| match installed? {
+            Some(i) => update_from(p, &i, &versions.map_err(|e| format!("{}: {e}", p.name))?, beta),
+            None => Ok(()),
+        })?,
+        ["update", names @ ..] => each(names, |n| update(find(n)?, beta))?,
+        ["versions", id] => {
+            let p = find(id)?;
+            let mut versions = ui::spin("Reading versions", || net::versions(p))?;
+            versions.sort_by(|a, b| b.cmp(a));
+            for v in versions {
+                println!("{}", ui::paint(if v.pre.is_empty() { ui::GREEN } else { ui::GRAY }, &v.to_string()));
+            }
+        }
+        _ => return see_help("invalid command"),
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    system::clean_up();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            ui::error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(text: &str) -> Version {
+        parse(text).unwrap()
+    }
+
+    #[test]
+    fn picks_the_right_version() {
+        let all = [v("v2026.4.0"), v("2027.1.0-rc.2"), v("2027.1.0-rc.10"), v("2026.10.0")];
+        assert_eq!(newest(&all, None, false), Some(&v("2026.10.0")));
+        assert_eq!(newest(&all, None, true), Some(&v("2027.1.0-rc.10")));
+        // A prerelease follows prereleases, a stable version does not.
+        assert_eq!(newest(&all, Some(&v("2027.1.0-rc.1")), false), Some(&v("2027.1.0-rc.10")));
+        assert_eq!(newest(&all, Some(&v("2026.4.0")), false), Some(&v("2026.10.0")));
+        assert_eq!(newest(&[v("1.0.0-beta.1")], None, false), None);
+    }
+
+    #[test]
+    fn finds_products() {
+        assert_eq!(find("Blueprint").unwrap().name, "Blueprint");
+        assert!(find("other").is_err());
+        assert!(parse("../../x").is_none());
+    }
+}

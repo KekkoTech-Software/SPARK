@@ -1,0 +1,24 @@
+[package]
+name = "kts-spark"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-2.0-only"
+description = "SPARK, Software Packages And Releases Keeper for KekkoTech: installs and updates KekkoTech programs"
+homepage = "https://software.kekkotech.com"
+repository = "https://github.com/KekkoTech-Software/SPARK"
+publish = false
+
+[[bin]]
+name = "spark"
+path = "src/main.rs"
+
+[dependencies]
+semver = "1"
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
