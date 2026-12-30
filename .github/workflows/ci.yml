@@ -58,6 +58,7 @@ jobs:
       - run: spark update blueprint
       - run: spark | tee list.txt && grep -E 'blueprint .*up to date' list.txt
       - run: spark install arianna && ari list > /dev/null
+      - run: spark uninstall blueprint arianna && spark | tee list.txt && test "$(grep -cE '(blueprint|arianna) .*not installed' list.txt)" = 2
       - name: Uninstall leaves nothing behind
         run: |
           exe=$(command -v spark)

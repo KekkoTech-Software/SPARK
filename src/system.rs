@@ -12,6 +12,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const ARM: bool = cfg!(target_arch = "aarch64");
 const VERSION_FILE: &str = ".spark-version";
@@ -98,7 +99,7 @@ pub fn installed(p: &Product) -> Res<Option<Version>> {
         }
         Kind::App if cfg!(windows) => output("powershell", &["-NoProfile", "-Command", REGISTRY])
             .ok_or("cannot read the Windows registry")
-            .map(|t| from_registry(&t, &p.name))?,
+            .map(|t| from_registry(&t, &p.name).map(|(version, _)| version))?,
         // The "-" of a version is "~" in a .deb package.
         Kind::App => output("dpkg-query", &["-W", "-f=${db:Status-Status} ${Version}", &package(p)])
             .and_then(|t| t.strip_prefix("installed ").map(|v| v.replace('~', "-")))
@@ -116,15 +117,23 @@ fn from_cargo(text: &str, name: &str) -> Option<String> {
 }
 
 const REGISTRY: &str = r"$ErrorActionPreference='SilentlyContinue'
-Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName } | ForEach-Object { $_.DisplayName + '|' + $_.DisplayVersion }
+Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName } | ForEach-Object { $_.DisplayName + '|' + $_.DisplayVersion + '|' + $_.QuietUninstallString }
 exit 0";
 
-/// electron-builder writes "Blueprint 2026.2.1" as the name, and the version apart.
-fn from_registry(text: &str, name: &str) -> Option<String> {
+/// Version and uninstall command of an application. electron-builder writes
+/// "Blueprint 2026.2.1" as the name, and the version apart.
+fn from_registry(text: &str, name: &str) -> Option<(String, String)> {
     text.lines().find_map(|line| {
-        let (n, v) = line.trim().rsplit_once('|')?;
-        (n == name || n.strip_prefix(name)? == format!(" {v}")).then(|| v.to_string())
+        let mut fields = line.trim().splitn(3, '|');
+        let (n, v, command) = (fields.next()?, fields.next()?, fields.next()?);
+        (n == name || n.strip_prefix(name)? == format!(" {v}")).then(|| (v.to_string(), command.to_string()))
     })
+}
+
+/// `"C:\\a b\\x.exe" /S` becomes the program and its arguments.
+fn split_command(command: &str) -> Option<(&str, Vec<&str>)> {
+    let (program, args) = command.strip_prefix('"')?.split_once('"')?;
+    Some((program, args.split_whitespace().collect()))
 }
 
 /// An open application is left alone: there could be a match going on.
@@ -173,6 +182,21 @@ fn my_package(p: &Product, v: &Version) -> String {
     found.map_or(system, |(_, file)| file)
 }
 
+fn apt() -> Command {
+    let root = output("id", &["-u"]).is_some_and(|u| u.trim() == "0");
+    if root {
+        return Command::new("apt-get");
+    }
+    ui::step("Packages take your administrator password");
+    let mut c = Command::new("sudo");
+    c.arg("apt-get");
+    c
+}
+
+fn close_it(p: &Product) -> Res<()> {
+    if is_open(p) { Err(format!("{} is open: close it and try again", p.name)) } else { Ok(()) }
+}
+
 pub fn install(p: &Product, v: &Version) -> Res<()> {
     match p.kind {
         Kind::Crate => {
@@ -192,24 +216,13 @@ pub fn install(p: &Product, v: &Version) -> Res<()> {
 }
 
 fn install_app(p: &Product, v: &Version) -> Res<()> {
-    let close_it = || Err(format!("{} is open: close it and try again", p.name));
-    if is_open(p) {
-        return close_it();
-    }
+    close_it(p)?;
     let temp = Temp::new()?;
     let file = net::download(p, v, &my_package(p, v), &temp.0)?;
     // A download takes time: it could have been opened in the meantime.
-    if is_open(p) {
-        return close_it();
-    }
+    close_it(p)?;
     if cfg!(target_os = "linux") && uses_deb() {
-        let root = output("id", &["-u"]).is_some_and(|u| u.trim() == "0");
-        let mut c = Command::new(if root { "apt-get" } else { "sudo" });
-        if !root {
-            ui::step("Installing a package takes your administrator password");
-            c.arg("apt-get");
-        }
-        return run(c.args(["install", "-y", "--allow-downgrades"]).arg(&file));
+        return run(apt().args(["install", "-y", "--allow-downgrades"]).arg(&file));
     }
     ui::spin("Installing", || {
         if cfg!(target_os = "macos") {
@@ -227,6 +240,52 @@ fn install_app(p: &Product, v: &Version) -> Res<()> {
     })
 }
 
+fn menu_entry(p: &Product) -> PathBuf {
+    home().join(".local/share/applications").join(format!("{}.desktop", package(p)))
+}
+
+/// Removes a product. What the user made with it stays where it is.
+pub fn uninstall(p: &Product) -> Res<()> {
+    match p.kind {
+        Kind::Spark => return uninstall_self(),
+        Kind::Crate => return run(Command::new(cargo()).args(["uninstall", &p.source])),
+        Kind::App => close_it(p)?,
+    }
+    if cfg!(target_os = "macos") {
+        return ui::spin("Removing", || remove(&mac_app(p)));
+    }
+    if cfg!(windows) {
+        let registry = output("powershell", &["-NoProfile", "-Command", REGISTRY]).unwrap_or_default();
+        let command = from_registry(&registry, &p.name).map(|(_, command)| command).unwrap_or_default();
+        let (program, args) = split_command(&command).ok_or("Windows does not know how to remove it")?;
+        return ui::spin("Removing", || {
+            run(Command::new(program).args(args))?;
+            // The uninstaller goes on by itself after answering.
+            for _ in 0..60 {
+                if installed(p)?.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Ok(())
+        });
+    }
+    let dir = linux_dir(p);
+    if !dir.exists() {
+        return run(apt().args(["remove", "-y", &package(p)]));
+    }
+    remove(&dir)?;
+    let entry = menu_entry(p);
+    if entry.exists() { io("menu", fs::remove_file(entry)) } else { Ok(()) }
+}
+
+/// First out of the way, then deleted: it never stays there by half.
+fn remove(dir: &Path) -> Res<()> {
+    let old = beside(dir, "old")?;
+    io("cannot remove it", fs::rename(dir, &old))?;
+    io("cannot delete all of it", fs::remove_dir_all(old))
+}
+
 fn install_tar(p: &Product, v: &Version, file: &Path) -> Res<()> {
     let dir = linux_dir(p);
     let k = package(p);
@@ -236,15 +295,16 @@ fn install_tar(p: &Product, v: &Version, file: &Path) -> Res<()> {
     io("version", fs::write(staging.join(VERSION_FILE), v.to_string()))?;
     swap(&staging, &dir)?;
     // Menu entry, with the scheme that leads back to the app after the login.
-    let menu = home().join(".local/share/applications");
-    io("menu", fs::create_dir_all(&menu))?;
+    let entry_file = menu_entry(p);
+    let menu = entry_file.parent().unwrap();
+    io("menu", fs::create_dir_all(menu))?;
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %U\nTerminal=false\nMimeType=x-scheme-handler/kts-{};\n",
         p.name,
         dir.join(&k).display(),
         p.id.replace('-', "")
     );
-    io("menu", fs::write(menu.join(format!("{k}.desktop")), entry))?;
+    io("menu", fs::write(&entry_file, entry))?;
     let _ = output("update-desktop-database", &[&menu.to_string_lossy()]);
     Ok(())
 }
@@ -323,7 +383,7 @@ Wait-Process -Id $env:SPARK_PID -Timeout 30 -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $env:SPARK_EXE
 if (-not (Get-ChildItem -Force $dir)) { Remove-Item -LiteralPath $dir }";
 
-pub fn uninstall_self() -> Res<()> {
+fn uninstall_self() -> Res<()> {
     let me = io("executable", std::env::current_exe())?;
     let _ = fs::remove_dir_all(cache::dir());
     if cfg!(windows) {
@@ -367,9 +427,15 @@ mod tests {
         let c = "other v1.0.0:\n    other\nkts-arianna v0.1.0 (/x/arianna):\n    ari\n";
         assert_eq!(from_cargo(c, "kts-arianna").as_deref(), Some("0.1.0"));
         assert_eq!(from_cargo(c, "kts"), None);
-        let r = "Blueprint Reader 9.0|9.0\r\nBlueprint 2026.3.0-beta.2|2026.3.0-beta.2\r\n";
-        assert_eq!(from_registry(r, "Blueprint").as_deref(), Some("2026.3.0-beta.2"));
-        assert_eq!(from_registry(r, "Spiker Scoresheet"), None);
+        let r = "Blueprint Reader 9.0|9.0|x\r\nBlueprint 2026.3.0-beta.2|2026.3.0-beta.2|\"C:\\a b\\Uninstall Blueprint.exe\" /currentuser /S\r\n";
+        let (version, command) = from_registry(r, "Blueprint").unwrap();
+        assert_eq!(version, "2026.3.0-beta.2");
+        assert_eq!(
+            split_command(&command),
+            Some((r"C:\a b\Uninstall Blueprint.exe", vec!["/currentuser", "/S"]))
+        );
+        assert!(from_registry(r, "Spiker Scoresheet").is_none());
+        assert!(split_command("").is_none());
     }
 
     #[test]

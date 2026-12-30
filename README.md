@@ -69,7 +69,8 @@ $ spark
 | `spark update` | updates everything that is installed, SPARK included |
 | `spark update arianna spark` | updates only these |
 | `spark versions blueprint` | lists the published versions |
-| `spark uninstall` | removes SPARK, the applications stay |
+| `spark uninstall blueprint` | removes it, your data and settings stay |
+| `spark uninstall` | removes SPARK itself, the products stay |
 
 `--beta` also considers test versions. Those who already have one keep receiving
 them, as in the applications themselves.
@@ -177,7 +178,8 @@ Poi apri un nuovo terminale e scrivi `spark`.
 | `spark update` | aggiorna tutto quello che è installato, SPARK compreso |
 | `spark update arianna spark` | aggiorna solo questi |
 | `spark versions blueprint` | elenca le versioni pubblicate |
-| `spark uninstall` | toglie SPARK, le applicazioni restano |
+| `spark uninstall blueprint` | lo toglie, i tuoi dati e le impostazioni restano |
+| `spark uninstall` | toglie SPARK stesso, i prodotti restano |
 
 Con `--beta` si considerano anche le versioni di prova. Chi ne ha già una continua a
 riceverle, come nelle applicazioni.

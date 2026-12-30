@@ -24,7 +24,8 @@ fn help() {
     line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
     line("spark update [PRODUCT...]", "update everything, or only these products");
     line("spark versions PRODUCT", "list the published versions");
-    line("spark uninstall", "remove SPARK, the applications stay");
+    line("spark uninstall PRODUCT...", "remove these products, your data stays");
+    line("spark uninstall", "remove SPARK itself, the products stay");
     println!();
     section("OPTIONS");
     line("--beta", "consider test versions too (beta, rc)");
@@ -156,6 +157,22 @@ fn apply(p: &Product, from: Option<&Version>, to: &Version) -> Res<()> {
     Ok(())
 }
 
+fn uninstall(id: &str) -> Res<()> {
+    let p = find(id)?;
+    let version = system::installed(p)?.ok_or_else(|| format!("{} is not installed", p.name))?;
+    ui::title(&p.name, &version.to_string());
+    system::uninstall(p)?;
+    if p.kind == Kind::Spark {
+        ui::ok("SPARK is gone. The products it installed are still there");
+        return Ok(());
+    }
+    if system::installed(p)?.is_some() {
+        return Err(format!("{} is still there", p.name));
+    }
+    ui::ok(&format!("{} removed. Its data and settings are still there", p.name));
+    Ok(())
+}
+
 fn update(p: &Product, beta: bool) -> Res<()> {
     let (installed, versions) = check(p)?;
     let i = installed.ok_or_else(|| format!("{} is not installed: spark install {}", p.name, p.id))?;
@@ -228,11 +245,8 @@ fn run() -> Res<()> {
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
         [] | ["list"] => list(beta)?,
-        ["uninstall"] | ["uninstall", "spark"] => {
-            system::uninstall_self()?;
-            ui::ok("SPARK is gone. The applications it installed are still there.");
-        }
-        ["uninstall", ..] => return Err("only SPARK itself can be removed: spark uninstall".into()),
+        ["uninstall"] => uninstall("spark")?,
+        ["uninstall", names @ ..] => each(names, |n| uninstall(n))?,
         // For who adds a product, see the README.
         ["check"] => {
             cache::refresh();
