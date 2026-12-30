@@ -42,6 +42,7 @@ fn help() {
     section("PRODUCTS");
     products().iter().for_each(|p| line(&p.id, &p.name));
     println!();
+    println!("  SPARK {}, https://kekko.tech/spark\n", env!("CARGO_PKG_VERSION"));
 }
 
 fn find(id: &str) -> Res<&'static Product> {

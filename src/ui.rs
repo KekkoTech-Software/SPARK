@@ -17,15 +17,6 @@ const SPARK: [&str; 6] = [
     "╚══════╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝",
 ];
 
-const KEKKOTECH: [&str; 6] = [
-    "██╗  ██╗███████╗██╗  ██╗██╗  ██╗ ██████╗ ████████╗███████╗ ██████╗██╗  ██╗",
-    "██║ ██╔╝██╔════╝██║ ██╔╝██║ ██╔╝██╔═══██╗╚══██╔══╝██╔════╝██╔════╝██║  ██║",
-    "█████╔╝ █████╗  █████╔╝ █████╔╝ ██║   ██║   ██║   █████╗  ██║     ███████║",
-    "██╔═██╗ ██╔══╝  ██╔═██╗ ██╔═██╗ ██║   ██║   ██║   ██╔══╝  ██║     ██╔══██║",
-    "██║  ██╗███████╗██║  ██╗██║  ██╗╚██████╔╝   ██║   ███████╗╚██████╗██║  ██║",
-    "╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝    ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝",
-];
-
 /// Ember to spark, in the 256 colors every terminal has.
 const FIRE: [u8; 6] = [196, 202, 208, 214, 220, 226];
 
@@ -90,23 +81,21 @@ fn fire(text: &str) -> String {
     text.chars().enumerate().map(|(i, c)| paint(FIRE[i * FIRE.len() / len], &c.to_string())).collect()
 }
 
+/// The logo, as in the picture of the site. Terminals have one bold only: the
+/// heavy weight of the first line and the bold of the second look the same.
 pub fn banner() {
-    let width = KEKKOTECH[0].chars().count();
-    let center = |text: &str| " ".repeat(2 + (width - text.chars().count()) / 2);
-    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let about = "Copyright © 2026 KekkoTech Software · kekko.tech/spark";
+    let lines = ["Software Packages And Releases Keeper", "Copyright © KekkoTech"];
     println!();
-    if !fancy() {
-        println!("  SPARK {version}\n  Software Packages And Releases Keeper for KekkoTech\n  {about}\n");
-        return;
+    if fancy() {
+        let width = SPARK[0].chars().count();
+        SPARK.iter().for_each(|line| println!("  {}", fire(line)));
+        println!();
+        lines.iter().for_each(|l| println!("{}{}", " ".repeat(2 + (width - l.chars().count()) / 2), bold(TEXT, l)));
+    } else {
+        println!("  SPARK");
+        lines.iter().for_each(|l| println!("  {l}"));
     }
-    SPARK.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
-    let tagline = "Software Packages And Releases Keeper";
-    println!("\n{}{}", center(tagline), bold(TEXT, tagline));
-    println!("{}{}\n", center("for"), paint(GRAY, "for"));
-    KEKKOTECH.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
-    println!("{}{}", center(&version), paint(GRAY, &version));
-    println!("{}{}\n", center(about), paint(GRAY, about));
+    println!();
 }
 
 pub fn title(text: &str, detail: &str) {
