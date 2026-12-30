@@ -5,7 +5,8 @@
 // Every branch compiles everywhere (`cfg!`, not `#[cfg]`), so a mistake in the
 // Windows one shows up on a Mac too.
 
-use crate::{Kind, Product, Res, net, parse, ui};
+use crate::catalog::{Kind, Product};
+use crate::{Res, cache, net, parse, ui};
 use semver::Version;
 use std::ffi::OsStr;
 use std::fs;
@@ -15,7 +16,7 @@ use std::process::{Command, Stdio};
 const ARM: bool = cfg!(target_arch = "aarch64");
 const VERSION_FILE: &str = ".spark-version";
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
 }
 
@@ -324,6 +325,7 @@ if (-not (Get-ChildItem -Force $dir)) { Remove-Item -LiteralPath $dir }";
 
 pub fn uninstall_self() -> Res<()> {
     let me = io("executable", std::env::current_exe())?;
+    let _ = fs::remove_dir_all(cache::dir());
     if cfg!(windows) {
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-Command", UNINSTALL]).env("SPARK_EXE", &me);

@@ -3,6 +3,7 @@
 //
 // main.rs: the commands of SPARK.
 
+mod cache;
 mod catalog;
 mod net;
 mod system;
@@ -27,6 +28,7 @@ fn help() {
     println!();
     section("OPTIONS");
     line("--beta", "consider test versions too (beta, rc)");
+    line("--refresh", "ask again, without the versions of the last 5 minutes");
     line("--version", "print the version of SPARK");
     line("--help", "print this page");
     println!();
@@ -112,7 +114,12 @@ fn install(request: &str, beta: bool) -> Res<()> {
         None => (request, None),
     };
     let p = find(id)?;
-    let (installed, versions) = check(p)?;
+    let (installed, mut versions) = check(p)?;
+    if wanted.as_ref().is_some_and(|v| !versions.contains(v)) {
+        // It could be so new that SPARK does not remember it.
+        cache::refresh();
+        versions = ui::spin("Looking for new versions", || net::versions(p))?;
+    }
     let target = match wanted {
         Some(v) if versions.contains(&v) => v,
         Some(v) => return Err(format!("{} {v} does not exist. See: spark versions {}", p.name, p.id)),
@@ -202,9 +209,15 @@ fn each<T>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> Res<()>) -> Res<
 
 fn run() -> Res<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let before = args.len();
-    args.retain(|a| a != "--beta");
-    let beta = args.len() != before;
+    let mut flag = |name: &str| {
+        let before = args.len();
+        args.retain(|a| a != name);
+        args.len() != before
+    };
+    let beta = flag("--beta");
+    if flag("--refresh") {
+        cache::refresh();
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
     match args.as_slice() {
@@ -221,7 +234,10 @@ fn run() -> Res<()> {
         }
         ["uninstall", ..] => return Err("only SPARK itself can be removed: spark uninstall".into()),
         // For who adds a product, see the README.
-        ["check"] => each(&catalog::built_in(), verify)?,
+        ["check"] => {
+            cache::refresh();
+            each(&catalog::built_in(), verify)?;
+        }
         ["install", names @ ..] if !names.is_empty() => each(names, |n| install(n, beta))?,
         ["update"] => each(products().iter().zip(status()), |(p, (installed, versions))| match installed? {
             Some(i) => update_from(p, &i, &versions.map_err(|e| format!("{}: {e}", p.name))?, beta),

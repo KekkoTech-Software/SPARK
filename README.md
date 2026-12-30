@@ -99,7 +99,8 @@ them, as in the applications themselves.
 - On macOS, and on Linux without `.deb`, the old version comes back if the new
   one cannot take its place.
 - Colors turn off with `NO_COLOR=1`, and by themselves in a pipe.
-- GitHub allows 60 requests an hour for each network. `GITHUB_TOKEN`, if set,
+- SPARK remembers the published versions for 5 minutes, because GitHub allows 60
+  requests an hour for each network. `--refresh` asks again. `GITHUB_TOKEN`, if set,
   raises the limit.
 
 ### Development
@@ -192,6 +193,8 @@ richiede [Rust](https://rustup.rs)) e `spark`.
 - Su macOS, e su Linux senza `.deb`, se la versione nuova non riesce a prendere il
   suo posto torna quella di prima.
 - Su Debian e Ubuntu serve la password di amministratore, perché installa `apt`.
+- SPARK ricorda per 5 minuti le versioni pubblicate, perché GitHub accetta 60 richieste
+  l'ora per rete. Con `--refresh` ricontrolla subito.
 - I colori si spengono con `NO_COLOR=1`, e da soli quando l'uscita va in un file.
 
 ### Aggiungere un prodotto

@@ -5,7 +5,7 @@
 // published file counts, so a new product reaches everyone without a new SPARK.
 // The copy built into the program is for when there is no network.
 
-use crate::{Res, net, ui};
+use crate::{Res, cache, net, ui};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -34,7 +34,7 @@ pub struct Product {
 pub fn products() -> &'static [Product] {
     static PRODUCTS: OnceLock<Vec<Product>> = OnceLock::new();
     PRODUCTS.get_or_init(|| {
-        ui::spin("Reading the products", || net::quick(PUBLISHED))
+        ui::spin("Reading the products", || cache::text("products.json", || net::quick(PUBLISHED)))
             .and_then(|text| read(&text))
             .unwrap_or_else(|_| built_in())
     })

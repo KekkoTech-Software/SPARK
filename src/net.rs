@@ -5,7 +5,8 @@
 // the system's curl, already there on macOS, Windows 10+ and Linux: proxies and
 // certificates are the ones set on the computer.
 
-use crate::{Kind, Product, Res, parse, ui};
+use crate::catalog::{Kind, Product};
+use crate::{Res, cache, parse, ui};
 use semver::Version;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -59,6 +60,14 @@ fn request(url: &str, seconds: &str) -> Res<String> {
 }
 
 pub fn versions(p: &Product) -> Res<Vec<Version>> {
+    let text = cache::text(&p.id, || {
+        let all: Vec<_> = published(p)?.iter().map(Version::to_string).collect();
+        Ok(all.join("\n"))
+    })?;
+    Ok(text.lines().filter_map(parse).collect())
+}
+
+fn published(p: &Product) -> Res<Vec<Version>> {
     if p.kind == Kind::Crate {
         let n = &p.source;
         return Ok(from_crates(&get(&format!("https://index.crates.io/{}/{}/{n}", &n[..2], &n[2..4]))?));
