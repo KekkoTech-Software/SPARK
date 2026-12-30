@@ -6,6 +6,7 @@
 mod cache;
 mod catalog;
 mod net;
+mod settings;
 mod system;
 mod ui;
 
@@ -18,13 +19,17 @@ pub type Res<T> = Result<T, String>;
 fn help() {
     ui::banner();
     let section = |name: &str| println!("  {}", ui::bold(ui::ORANGE, name));
-    let line = |left: &str, right: &str| println!("    {} {right}", ui::paint(ui::YELLOW, &format!("{left:<34}")));
+    let line = |left: &str, right: &str| println!("    {} {right}", ui::paint(ui::YELLOW, &format!("{left:<44}")));
     section("COMMANDS");
     line("spark", "what is installed, what can be updated");
     line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
     line("spark update --all", "update everything that is installed");
     line("spark update PRODUCT...", "update only these products");
     line("spark versions PRODUCT", "list the published versions");
+    line("spark settings", "show the settings");
+    line("spark settings --autorun-true", "start SPARK in the background at login (--autorun-false: do not)");
+    line("spark settings PRODUCT --autoupdate", "update it at login, --beta for test versions too");
+    line("spark settings PRODUCT --autoupdate-false", "do not update it at login");
     line("spark uninstall PRODUCT...", "remove these products, your data stays");
     line("spark uninstall", "remove SPARK itself, the products stay");
     println!();
@@ -170,6 +175,7 @@ fn uninstall(id: &str) -> Res<()> {
     if system::installed(p)?.is_some() {
         return Err(format!("{} is still there", p.name));
     }
+    settings::set_auto(&p.id, None)?;
     ui::ok(&format!("{} removed. Its data and settings are still there", p.name));
     Ok(())
 }
@@ -188,6 +194,73 @@ fn update_from(p: &Product, installed: &Version, versions: &[Version], beta: boo
             Ok(())
         }
     }
+}
+
+fn show_settings() -> Res<()> {
+    let auto = settings::auto()?;
+    let (on, off) = (("on".to_string(), ui::GREEN), ("off".to_string(), ui::GRAY));
+    let mut rows = vec![[("autorun at login".into(), ui::TEXT), if settings::autorun() { on.clone() } else { off.clone() }]];
+    rows.extend(products().iter().map(|p| {
+        let state = match auto.get(&p.id) {
+            Some(true) => ("on, beta".into(), ui::YELLOW),
+            Some(false) => on.clone(),
+            None => off.clone(),
+        };
+        [(format!("autoupdate {}", p.id), ui::TEXT), state]
+    }));
+    println!();
+    ui::table(["SETTING", "VALUE"], &rows);
+    println!();
+    if settings::log().exists() {
+        ui::step(&format!("Last run in the background: {}", settings::log().display()));
+        println!();
+    }
+    Ok(())
+}
+
+fn set_autorun(on: bool) -> Res<()> {
+    settings::set_autorun(on)?;
+    ui::ok(if on { "SPARK starts in the background at login" } else { "SPARK does not start at login" });
+    if on && settings::auto()?.is_empty() {
+        ui::step("No product updates by itself yet: spark settings PRODUCT --autoupdate");
+    }
+    Ok(())
+}
+
+fn set_autoupdate(id: &str, beta: Option<bool>) -> Res<()> {
+    let p = find(id)?;
+    settings::set_auto(&p.id, beta)?;
+    let Some(beta) = beta else {
+        ui::ok(&format!("{} does not update by itself", p.name));
+        return Ok(());
+    };
+    ui::ok(&format!("{} updates at login{}", p.name, if beta { ", test versions too" } else { "" }));
+    if !settings::autorun() {
+        ui::step("SPARK does not start at login yet: spark settings --autorun-true");
+    }
+    if system::takes_password(p) {
+        ui::step("Here it takes your administrator password: in the background it can only be skipped");
+    }
+    Ok(())
+}
+
+/// What the login item does. One product at a time, SPARK for last.
+fn autoupdate() -> Res<()> {
+    let auto = settings::auto()?;
+    if auto.is_empty() {
+        return Ok(());
+    }
+    // At login the network can take a while.
+    for _ in 0..30 {
+        if catalog::online() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    }
+    each(products().iter().filter_map(|p| Some((p, *auto.get(&p.id)?))), |(p, beta)| {
+        let (installed, versions) = check(p).map_err(|e| format!("{}: {e}", p.name))?;
+        installed.map_or(Ok(()), |i| update_from(p, &i, &versions, beta))
+    })
 }
 
 /// Looks for the packages of every system in the latest version of a product.
@@ -249,6 +322,14 @@ fn run() -> Res<()> {
             None => Ok(()),
         })?,
         ["update", rest @ ..] if rest.contains(&"--all") => return see_help("--all updates everything, name no product"),
+        ["settings"] => show_settings()?,
+        ["settings", "--autorun-true"] => set_autorun(true)?,
+        ["settings", "--autorun-false"] => set_autorun(false)?,
+        ["settings", id, "--autoupdate" | "--autoupdate-true"] => set_autoupdate(id, Some(beta))?,
+        ["settings", id, "--autoupdate-false"] => set_autoupdate(id, None)?,
+        // For the login item.
+        ["autorun"] => settings::start_background()?,
+        ["autorun", "now"] => autoupdate()?,
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
         [] | ["list"] => list(beta)?,

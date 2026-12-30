@@ -6,7 +6,7 @@
 // Windows one shows up on a Mac too.
 
 use crate::catalog::{Kind, Product};
-use crate::{Res, cache, net, parse, ui};
+use crate::{Res, cache, net, parse, settings, ui};
 use semver::Version;
 use std::ffi::OsStr;
 use std::fs;
@@ -16,19 +16,21 @@ use std::time::Duration;
 
 const ARM: bool = cfg!(target_arch = "aarch64");
 const VERSION_FILE: &str = ".spark-version";
+/// Set when nobody is there to type a password.
+pub const BACKGROUND: &str = "SPARK_BACKGROUND";
 
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
 }
 
 /// The output of a command, if it succeeded.
-fn output(program: impl AsRef<OsStr>, args: &[&str]) -> Option<String> {
+pub fn output(program: impl AsRef<OsStr>, args: &[&str]) -> Option<String> {
     let r = Command::new(program).args(args).output().ok()?;
     r.status.success().then(|| String::from_utf8_lossy(&r.stdout).into_owned())
 }
 
 /// Runs a command that can talk to the user.
-fn run(c: &mut Command) -> Res<()> {
+pub fn run(c: &mut Command) -> Res<()> {
     let name = c.get_program().to_string_lossy().into_owned();
     match c.status() {
         Ok(s) if s.success() => Ok(()),
@@ -37,7 +39,7 @@ fn run(c: &mut Command) -> Res<()> {
     }
 }
 
-fn io<T>(what: &str, r: std::io::Result<T>) -> Res<T> {
+pub fn io<T>(what: &str, r: std::io::Result<T>) -> Res<T> {
     r.map_err(|e| format!("{what}: {e}"))
 }
 
@@ -182,9 +184,18 @@ fn my_package(p: &Product, v: &Version) -> String {
     found.map_or(system, |(_, file)| file)
 }
 
+fn is_root() -> bool {
+    output("id", &["-u"]).is_some_and(|u| u.trim() == "0")
+}
+
+/// Whether installing this product asks for the administrator password.
+pub fn takes_password(p: &Product) -> bool {
+    let deb = cfg!(target_os = "linux") && p.kind == Kind::App && uses_deb();
+    deb && !is_root() && output("sudo", &["-n", "true"]).is_none()
+}
+
 fn apt() -> Command {
-    let root = output("id", &["-u"]).is_some_and(|u| u.trim() == "0");
-    if root {
+    if is_root() {
         return Command::new("apt-get");
     }
     ui::step("Packages take your administrator password");
@@ -217,6 +228,10 @@ pub fn install(p: &Product, v: &Version) -> Res<()> {
 
 fn install_app(p: &Product, v: &Version) -> Res<()> {
     close_it(p)?;
+    // Before the download, or it would start again at every login.
+    if std::env::var_os(BACKGROUND).is_some() && takes_password(p) {
+        return Err(format!("{} {v} takes your administrator password: spark update {}", p.name, p.id));
+    }
     let temp = Temp::new()?;
     let file = net::download(p, v, &my_package(p, v), &temp.0)?;
     // A download takes time: it could have been opened in the meantime.
@@ -385,6 +400,7 @@ if (-not (Get-ChildItem -Force $dir)) { Remove-Item -LiteralPath $dir }";
 
 fn uninstall_self() -> Res<()> {
     let me = io("executable", std::env::current_exe())?;
+    settings::forget()?;
     let _ = fs::remove_dir_all(cache::dir());
     if cfg!(windows) {
         let mut c = Command::new("powershell");

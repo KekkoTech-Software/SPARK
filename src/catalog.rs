@@ -40,6 +40,11 @@ pub fn products() -> &'static [Product] {
     })
 }
 
+/// Whether the network answers.
+pub fn online() -> bool {
+    net::quick(PUBLISHED).is_ok()
+}
+
 /// The products of this copy of the source, for `spark check`.
 pub fn built_in() -> Vec<Product> {
     read(BUILT_IN).expect("the tests read products.json")

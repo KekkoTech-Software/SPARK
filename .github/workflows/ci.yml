@@ -57,6 +57,20 @@ jobs:
       - run: spark | tee list.txt && grep -E 'blueprint .*2026\.2\.0 .*update available' list.txt
       - run: spark update --all
       - run: spark | tee list.txt && grep -E 'blueprint .*up to date' list.txt
+      - name: Updates by itself, in the background
+        run: |
+          spark install blueprint@2026.2.0
+          spark settings blueprint --autoupdate
+          spark settings --autorun-true
+          spark settings | tee list.txt
+          grep -E 'autorun at login .* on ' list.txt
+          grep -E 'autoupdate blueprint .* on ' list.txt
+          spark autorun
+          # On Windows it goes on after answering.
+          for _ in $(seq 60); do
+            spark > list.txt; if grep -qE 'blueprint .*up to date' list.txt; then break; fi; sleep 5
+          done
+          cat list.txt; grep -E 'blueprint .*up to date' list.txt
       - run: spark install arianna && ari list > /dev/null
       - run: spark uninstall blueprint arianna && spark | tee list.txt && test "$(grep -cE '(blueprint|arianna) .*not installed' list.txt)" = 2
       - name: Uninstall leaves nothing behind
@@ -65,6 +79,11 @@ jobs:
           spark uninstall
           sleep 10
           test ! -e "$exe"
+          test ! -e ~/.config/autostart/kts-spark.desktop
+          test ! -e ~/Library/LaunchAgents/tech.kekko.spark.plist
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -c "if ((Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run).SPARK) { exit 1 }"
+          fi
           if [ "$RUNNER_OS" = Windows ]; then
             powershell -NoProfile -c "if ([Environment]::GetEnvironmentVariable('Path','User') -like '*Programs\\SPARK*') { exit 1 }"
           fi
