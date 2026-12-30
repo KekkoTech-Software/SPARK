@@ -20,6 +20,8 @@
 One command that installs and updates the KekkoTech programs.
 Un solo comando che installa e aggiorna i programmi KekkoTech.
 
+[kekko.tech/spark](https://kekko.tech/spark)
+
 [![ci](https://github.com/KekkoTech-Software/SPARK/actions/workflows/ci.yml/badge.svg)](https://github.com/KekkoTech-Software/SPARK/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/KekkoTech-Software/SPARK?color=orange)](https://github.com/KekkoTech-Software/SPARK/releases/latest)
 
@@ -66,7 +68,8 @@ $ spark
 | `spark` | what is installed, what can be updated |
 | `spark install blueprint` | installs the latest version for your system |
 | `spark install blueprint@2026.2.0` | installs that version, older ones too |
-| `spark update` | updates everything that is installed, SPARK included |
+| `spark update --all` | updates everything that is installed, SPARK included. `spark update` does the same |
+| `spark update --all --beta` | the same, test versions included |
 | `spark update arianna spark` | updates only these |
 | `spark versions blueprint` | lists the published versions |
 | `spark uninstall blueprint` | removes it, your data and settings stay |
@@ -175,7 +178,8 @@ Poi apri un nuovo terminale e scrivi `spark`.
 | `spark` | cosa è installato, cosa si può aggiornare |
 | `spark install blueprint` | installa l'ultima versione adatta al tuo sistema |
 | `spark install blueprint@2026.2.0` | installa quella versione, anche più vecchia |
-| `spark update` | aggiorna tutto quello che è installato, SPARK compreso |
+| `spark update --all` | aggiorna tutto quello che è installato, SPARK compreso. `spark update` fa lo stesso |
+| `spark update --all --beta` | lo stesso, comprese le versioni di prova |
 | `spark update arianna spark` | aggiorna solo questi |
 | `spark versions blueprint` | elenca le versioni pubblicate |
 | `spark uninstall blueprint` | lo toglie, i tuoi dati e le impostazioni restano |

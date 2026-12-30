@@ -22,7 +22,8 @@ fn help() {
     section("COMMANDS");
     line("spark", "what is installed, what can be updated");
     line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
-    line("spark update [PRODUCT...]", "update everything, or only these products");
+    line("spark update --all", "update everything that is installed");
+    line("spark update PRODUCT...", "update only these products");
     line("spark versions PRODUCT", "list the published versions");
     line("spark uninstall PRODUCT...", "remove these products, your data stays");
     line("spark uninstall", "remove SPARK itself, the products stay");
@@ -103,7 +104,7 @@ fn list(beta: bool) -> Res<()> {
     ui::table(["PRODUCT", "INSTALLED", "LATEST", "STATUS"], &rows);
     println!();
     if updates > 0 {
-        ui::step(&format!("Updates available: {updates}. Run {}", ui::bold(ui::YELLOW, "spark update")));
+        ui::step(&format!("Updates available: {updates}. Run {}", ui::bold(ui::YELLOW, if beta { "spark update --all --beta" } else { "spark update --all" })));
         println!();
     }
     if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) }
@@ -242,6 +243,12 @@ fn run() -> Res<()> {
         // For the installers: the logo lives in one place only.
         ["banner"] => ui::banner(),
         ["-V" | "--version"] => println!("spark {}", env!("CARGO_PKG_VERSION")),
+        // --all says what a bare update already does.
+        ["update"] | ["update", "--all"] => each(products().iter().zip(status()), |(p, (installed, versions))| match installed? {
+            Some(i) => update_from(p, &i, &versions.map_err(|e| format!("{}: {e}", p.name))?, beta),
+            None => Ok(()),
+        })?,
+        ["update", rest @ ..] if rest.contains(&"--all") => return see_help("--all updates everything, name no product"),
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
         [] | ["list"] => list(beta)?,
@@ -253,10 +260,6 @@ fn run() -> Res<()> {
             each(&catalog::built_in(), verify)?;
         }
         ["install", names @ ..] if !names.is_empty() => each(names, |n| install(n, beta))?,
-        ["update"] => each(products().iter().zip(status()), |(p, (installed, versions))| match installed? {
-            Some(i) => update_from(p, &i, &versions.map_err(|e| format!("{}: {e}", p.name))?, beta),
-            None => Ok(()),
-        })?,
         ["update", names @ ..] => each(names, |n| update(find(n)?, beta))?,
         ["versions", id] => {
             let p = find(id)?;

@@ -94,9 +94,10 @@ pub fn banner() {
     let width = KEKKOTECH[0].chars().count();
     let center = |text: &str| " ".repeat(2 + (width - text.chars().count()) / 2);
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let about = "Copyright © 2026 KekkoTech Software · kekko.tech/spark";
     println!();
     if !fancy() {
-        println!("  SPARK {version}\n  Software Packages And Releases Keeper for KekkoTech\n");
+        println!("  SPARK {version}\n  Software Packages And Releases Keeper for KekkoTech\n  {about}\n");
         return;
     }
     SPARK.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
@@ -104,7 +105,8 @@ pub fn banner() {
     println!("\n{}{}", center(tagline), bold(TEXT, tagline));
     println!("{}{}\n", center("for"), paint(GRAY, "for"));
     KEKKOTECH.iter().for_each(|line| println!("{}{}", center(line), fire(line)));
-    println!("{}{}\n", center(&version), paint(GRAY, &version));
+    println!("{}{}", center(&version), paint(GRAY, &version));
+    println!("{}{}\n", center(about), paint(GRAY, about));
 }
 
 pub fn title(text: &str, detail: &str) {
