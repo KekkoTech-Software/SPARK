@@ -3,42 +3,16 @@
 //
 // main.rs: the commands of SPARK.
 
+mod catalog;
 mod net;
 mod system;
 mod ui;
 
+use catalog::{Kind, Product, products};
 use semver::Version;
 use std::process::ExitCode;
 
 pub type Res<T> = Result<T, String>;
-
-#[derive(PartialEq, Clone, Copy)]
-pub enum Kind {
-    /// Electron application, with one package for each system.
-    App,
-    /// Rust crate, installed with cargo.
-    Crate,
-    /// This program.
-    Spark,
-}
-
-pub struct Product {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub kind: Kind,
-    /// Name on GitHub (the repository of the releases) or on crates.io.
-    pub source: &'static str,
-}
-
-/// Adding a product takes one line here.
-pub const PRODUCTS: &[Product] = &[
-    Product { id: "spiker-scoresheet", name: "Spiker Scoresheet", kind: Kind::App, source: "Spiker-Scoresheet-Releases" },
-    Product { id: "spiker-scoreboard", name: "Spiker Scoreboard", kind: Kind::App, source: "Spiker-Scoreboard-Releases" },
-    Product { id: "blueprint", name: "Blueprint", kind: Kind::App, source: "Blueprint-Releases" },
-    Product { id: "arianna", name: "Arianna", kind: Kind::Crate, source: "kts-arianna" },
-    // Last: `spark update` replaces itself once it is done with the others.
-    Product { id: "spark", name: "SPARK", kind: Kind::Spark, source: "SPARK" },
-];
 
 fn help() {
     ui::banner();
@@ -49,6 +23,7 @@ fn help() {
     line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
     line("spark update [PRODUCT...]", "update everything, or only these products");
     line("spark versions PRODUCT", "list the published versions");
+    line("spark uninstall", "remove SPARK, the applications stay");
     println!();
     section("OPTIONS");
     line("--beta", "consider test versions too (beta, rc)");
@@ -56,14 +31,14 @@ fn help() {
     line("--help", "print this page");
     println!();
     section("PRODUCTS");
-    PRODUCTS.iter().for_each(|p| line(p.id, p.name));
+    products().iter().for_each(|p| line(&p.id, &p.name));
     println!();
 }
 
 fn find(id: &str) -> Res<&'static Product> {
     let id = id.to_lowercase();
-    PRODUCTS.iter().find(|p| p.id == id).ok_or_else(|| {
-        let all: Vec<_> = PRODUCTS.iter().map(|p| p.id).collect();
+    products().iter().find(|p| p.id == id).ok_or_else(|| {
+        let all: Vec<_> = products().iter().map(|p| p.id.as_str()).collect();
         format!("unknown product: {id}. Available: {}", all.join(", "))
     })
 }
@@ -83,10 +58,11 @@ type Status = (Res<Option<Version>>, Res<Vec<Version>>);
 
 /// Installed and published versions of every product, asked all together.
 fn status() -> Vec<Status> {
+    let all = products();
     ui::spin("Checking for updates", || {
         std::thread::scope(|scope| {
             let jobs: Vec<_> =
-                PRODUCTS.iter().map(|p| scope.spawn(|| (system::installed(p), net::versions(p)))).collect();
+                all.iter().map(|p| scope.spawn(|| (system::installed(p), net::versions(p)))).collect();
             jobs.into_iter().map(|j| j.join().expect("check")).collect()
         })
     })
@@ -97,7 +73,7 @@ fn list(beta: bool) -> Res<()> {
     let mut problems = Vec::new();
     let mut updates = 0;
     let mut rows = Vec::new();
-    for (p, (installed, versions)) in PRODUCTS.iter().zip(status()) {
+    for (p, (installed, versions)) in products().iter().zip(status()) {
         let failed = installed.is_err() || versions.is_err();
         let mut keep = |e: String| problems.push(format!("{}: {e}", p.name));
         let installed = installed.unwrap_or_else(|e| {
@@ -119,7 +95,7 @@ fn list(beta: bool) -> Res<()> {
             _ => ("○ not installed", ui::GRAY),
         };
         let cell = |v: Option<&Version>| v.map_or(("-".into(), ui::GRAY), |v| (v.to_string(), ui::TEXT));
-        rows.push([(p.id.into(), ui::TEXT), cell(installed.as_ref()), cell(latest), (state.into(), color)]);
+        rows.push([(p.id.clone(), ui::TEXT), cell(installed.as_ref()), cell(latest), (state.into(), color)]);
     }
     ui::table(["PRODUCT", "INSTALLED", "LATEST", "STATUS"], &rows);
     println!();
@@ -159,7 +135,7 @@ fn check(p: &Product) -> Res<(Option<Version>, Vec<Version>)> {
 }
 
 fn apply(p: &Product, from: Option<&Version>, to: &Version) -> Res<()> {
-    ui::title(p.name, &from.map_or(to.to_string(), |from| format!("{from} → {to}")));
+    ui::title(&p.name, &from.map_or(to.to_string(), |from| format!("{from} → {to}")));
     system::install(p, to)?;
     // An installer can end without errors and do nothing: read it back.
     if p.kind != Kind::Spark {
@@ -189,6 +165,29 @@ fn update_from(p: &Product, installed: &Version, versions: &[Version], beta: boo
     }
 }
 
+/// Looks for the packages of every system in the latest version of a product.
+fn verify(p: &Product) -> Res<()> {
+    let (version, files) = ui::spin(&format!("Checking {}", p.name), || {
+        let versions = net::versions(p)?;
+        let v = newest(&versions, None, versions.iter().all(|v| !v.pre.is_empty())).cloned();
+        let v = v.ok_or_else(|| format!("{}: no published version", p.name))?;
+        let files = if p.kind == Kind::Crate { Vec::new() } else { net::files(p, &v)? };
+        Ok::<_, String>((v, files))
+    })
+    .map_err(|e| format!("{} ({}): {e}", p.name, p.source))?;
+    ui::title(&p.name, &version.to_string());
+    let mut missing = 0;
+    for (system, file) in system::packages(p, &version) {
+        if files.contains(&file) {
+            ui::ok(&format!("{system:<12} {file}"));
+        } else {
+            ui::error(&format!("{system:<12} {file} is not in the release"));
+            missing += 1;
+        }
+    }
+    if missing == 0 { Ok(()) } else { Err(format!("{}: missing packages: {missing}", p.name)) }
+}
+
 /// Goes through every item even when one fails, then reports the failure.
 fn each<T>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> Res<()>) -> Res<()> {
     let mut failed = 0;
@@ -216,8 +215,15 @@ fn run() -> Res<()> {
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
         [] | ["list"] => list(beta)?,
+        ["uninstall"] | ["uninstall", "spark"] => {
+            system::uninstall_self()?;
+            ui::ok("SPARK is gone. The applications it installed are still there.");
+        }
+        ["uninstall", ..] => return Err("only SPARK itself can be removed: spark uninstall".into()),
+        // For who adds a product, see the README.
+        ["check"] => each(&catalog::built_in(), verify)?,
         ["install", names @ ..] if !names.is_empty() => each(names, |n| install(n, beta))?,
-        ["update"] => each(PRODUCTS.iter().zip(status()), |(p, (installed, versions))| match installed? {
+        ["update"] => each(products().iter().zip(status()), |(p, (installed, versions))| match installed? {
             Some(i) => update_from(p, &i, &versions.map_err(|e| format!("{}: {e}", p.name))?, beta),
             None => Ok(()),
         })?,

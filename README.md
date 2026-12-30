@@ -69,6 +69,7 @@ $ spark
 | `spark update` | updates everything that is installed, SPARK included |
 | `spark update arianna spark` | updates only these |
 | `spark versions blueprint` | lists the published versions |
+| `spark uninstall` | removes SPARK, the applications stay |
 
 `--beta` also considers test versions. Those who already have one keep receiving
 them, as in the applications themselves.
@@ -108,9 +109,42 @@ cargo test
 cargo run -- list
 ```
 
-A new product is one line in `PRODUCTS`, in `src/main.rs`. To publish a version,
-change it in `Cargo.toml` and push the tag `vX.Y.Z`: GitHub Actions tests it on
-the three systems, builds it and publishes it.
+To publish a version, change it in `Cargo.toml` and push the tag `vX.Y.Z`: GitHub
+Actions tests it on the three systems, builds it and publishes it.
+
+### Add a product
+
+**1.** Add a line to [`products.json`](products.json):
+
+```json
+{ "id": "my-app", "name": "My App", "type": "app", "source": "My-App-Releases" }
+```
+
+| Field | What it is |
+|---|---|
+| `id` | what people type: `spark install my-app`. Lowercase, digits and `-` |
+| `name` | the name of the application, the same as `productName` |
+| `type` | `app` for an Electron application, `crate` for a Rust command |
+| `source` | the repository with the releases, or the name on crates.io |
+
+**2.** Check it: every package has to be in the latest release.
+
+```sh
+cargo run -- check
+```
+
+**3.** Push to `main`. That is all: SPARK reads the published `products.json`, so the
+product appears to everyone, without a new version of SPARK.
+
+An `app` publishes the releases with the tag `vX.Y.Z` and these files, the ones
+electron-builder makes with the configuration of Blueprint:
+
+| System | File, for `my-app` 1.2.3 |
+|---|---|
+| macOS | `My-App-1.2.3-mac.zip` |
+| Windows | `KTS.My.App.Setup.exe` |
+| Debian, Ubuntu | `kts-my-app_1.2.3_amd64.deb`, `kts-my-app_1.2.3_arm64.deb` |
+| Other Linux | `kts-my-app-1.2.3.tar.gz`, `kts-my-app-1.2.3-arm64.tar.gz` |
 
 ---
 
@@ -142,6 +176,7 @@ Poi apri un nuovo terminale e scrivi `spark`.
 | `spark update` | aggiorna tutto quello che è installato, SPARK compreso |
 | `spark update arianna spark` | aggiorna solo questi |
 | `spark versions blueprint` | elenca le versioni pubblicate |
+| `spark uninstall` | toglie SPARK, le applicazioni restano |
 
 Con `--beta` si considerano anche le versioni di prova. Chi ne ha già una continua a
 riceverle, come nelle applicazioni.
@@ -158,6 +193,21 @@ richiede [Rust](https://rustup.rs)) e `spark`.
   suo posto torna quella di prima.
 - Su Debian e Ubuntu serve la password di amministratore, perché installa `apt`.
 - I colori si spengono con `NO_COLOR=1`, e da soli quando l'uscita va in un file.
+
+### Aggiungere un prodotto
+
+1. Aggiungi una riga a [`products.json`](products.json):
+
+   ```json
+   { "id": "my-app", "name": "My App", "type": "app", "source": "My-App-Releases" }
+   ```
+
+   `id` è il nome da scrivere nei comandi, `name` è il `productName` dell'applicazione,
+   `type` è `app` (Electron) o `crate` (comando Rust), `source` è il repository delle
+   release oppure il nome su crates.io.
+2. Controlla che nell'ultima release ci siano i pacchetti di tutti i sistemi, con i
+   [nomi giusti](#add-a-product): `cargo run -- check`
+3. Fai push su `main`. Il prodotto compare a tutti, senza una nuova versione di SPARK.
 
 ---
 

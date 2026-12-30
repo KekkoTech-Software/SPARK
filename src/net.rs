@@ -25,8 +25,17 @@ fn curl() -> Command {
 }
 
 fn get(url: &str) -> Res<String> {
+    request(url, "60")
+}
+
+/// For what SPARK can do without: does not make anyone wait.
+pub fn quick(url: &str) -> Res<String> {
+    request(url, "5")
+}
+
+fn request(url: &str, seconds: &str) -> Res<String> {
     let mut c = curl();
-    c.args(["--max-time", "60"]);
+    c.args(["--max-time", seconds]);
     // Optional, raises GitHub's rate limit. It goes through stdin, to stay out
     // of the process list.
     let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty() && url.starts_with(API));
@@ -51,7 +60,7 @@ fn get(url: &str) -> Res<String> {
 
 pub fn versions(p: &Product) -> Res<Vec<Version>> {
     if p.kind == Kind::Crate {
-        let n = p.source;
+        let n = &p.source;
         return Ok(from_crates(&get(&format!("https://index.crates.io/{}/{}/{n}", &n[..2], &n[2..4]))?));
     }
     // ponytail: the latest 100 releases only, add pages if a product goes beyond.
@@ -70,6 +79,17 @@ fn from_github(text: &str) -> Res<Vec<Version>> {
     let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let all = j.as_array().ok_or("unexpected answer from GitHub")?;
     Ok(all.iter().filter(|r| r["draft"] != true).filter_map(|r| parse(r["tag_name"].as_str()?)).collect())
+}
+
+fn release(p: &Product, v: &Version) -> Res<String> {
+    get(&format!("{API}/{}/releases/tags/v{v}", p.source))
+}
+
+/// The names of the files of a release.
+pub fn files(p: &Product, v: &Version) -> Res<Vec<String>> {
+    let j: Value = serde_json::from_str(&release(p, v)?).map_err(|e| e.to_string())?;
+    let all = j["assets"].as_array().ok_or("unexpected answer from GitHub")?;
+    Ok(all.iter().filter_map(|a| a["name"].as_str().map(String::from)).collect())
 }
 
 #[derive(Debug, PartialEq)]
@@ -111,8 +131,8 @@ fn sha256(file: &Path) -> Res<String> {
 
 /// Downloads a file of the release into `dir` and verifies its checksum.
 pub fn download(p: &Product, v: &Version, name: &str, dir: &Path) -> Res<PathBuf> {
-    let release = ui::spin("Looking for the package", || get(&format!("{API}/{}/releases/tags/v{v}", p.source)))?;
-    let a = asset(&release, name)?;
+    let text = ui::spin("Looking for the package", || release(p, v))?;
+    let a = asset(&text, name)?;
     ui::step(name);
     let path = dir.join(name);
     let mut child = curl().arg("-o").arg(&path).arg(&a.url).spawn().map_err(|e| format!("cannot run curl: {e}"))?;

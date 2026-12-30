@@ -1,0 +1,6 @@
+[
+  { "id": "spiker-scoresheet", "name": "Spiker Scoresheet", "type": "app", "source": "Spiker-Scoresheet-Releases" },
+  { "id": "spiker-scoreboard", "name": "Spiker Scoreboard", "type": "app", "source": "Spiker-Scoreboard-Releases" },
+  { "id": "blueprint", "name": "Blueprint", "type": "app", "source": "Blueprint-Releases" },
+  { "id": "arianna", "name": "Arianna", "type": "crate", "source": "kts-arianna" }
+]

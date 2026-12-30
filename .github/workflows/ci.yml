@@ -30,6 +30,8 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Every product has its packages
+        run: cargo run --release --locked -- check
       - name: Serve a local release
         run: |
           mkdir dist
@@ -56,6 +58,15 @@ jobs:
       - run: spark update blueprint
       - run: spark | tee list.txt && grep -E 'blueprint .*up to date' list.txt
       - run: spark install arianna && ari list > /dev/null
+      - name: Uninstall leaves nothing behind
+        run: |
+          exe=$(command -v spark)
+          spark uninstall
+          sleep 10
+          test ! -e "$exe"
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -c "if ([Environment]::GetEnvironmentVariable('Path','User') -like '*Programs\\SPARK*') { exit 1 }"
+          fi
 
   build:
     if: startsWith(github.ref, 'refs/tags/v')

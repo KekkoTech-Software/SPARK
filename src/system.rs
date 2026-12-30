@@ -10,7 +10,7 @@ use semver::Version;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const ARM: bool = cfg!(target_arch = "aarch64");
 const VERSION_FILE: &str = ".spark-version";
@@ -84,20 +84,20 @@ fn mac_app(p: &Product) -> PathBuf {
 
 /// Where applications go on the Linux systems without .deb packages.
 fn linux_dir(p: &Product) -> PathBuf {
-    home().join(".local/share/spark").join(p.id)
+    home().join(".local/share/spark").join(&p.id)
 }
 
 pub fn installed(p: &Product) -> Res<Option<Version>> {
     let text = match p.kind {
         Kind::Spark => Some(env!("CARGO_PKG_VERSION").to_string()),
-        Kind::Crate => output(cargo(), &["install", "--list"]).and_then(|t| from_cargo(&t, p.source)),
+        Kind::Crate => output(cargo(), &["install", "--list"]).and_then(|t| from_cargo(&t, &p.source)),
         Kind::App if cfg!(target_os = "macos") => {
             let info = mac_app(p).join("Contents/Info.plist");
             output("plutil", &["-extract", "CFBundleShortVersionString", "raw", &info.to_string_lossy()])
         }
         Kind::App if cfg!(windows) => output("powershell", &["-NoProfile", "-Command", REGISTRY])
             .ok_or("cannot read the Windows registry")
-            .map(|t| from_registry(&t, p.name))?,
+            .map(|t| from_registry(&t, &p.name))?,
         // The "-" of a version is "~" in a .deb package.
         Kind::App => output("dpkg-query", &["-W", "-f=${db:Status-Status} ${Version}", &package(p)])
             .and_then(|t| t.strip_prefix("installed ").map(|v| v.replace('~', "-")))
@@ -140,18 +140,36 @@ fn is_open(p: &Product) -> bool {
     dirs.iter().any(|d| output("pgrep", &["-f", &format!("^{d}")]).is_some())
 }
 
-/// The package of an application for this system and this processor.
-fn app_file(p: &Product, v: &Version) -> String {
+/// Every system and its package. These names are the convention a new product
+/// follows, and the only place where they are written.
+pub fn packages(p: &Product, v: &Version) -> Vec<(&'static str, String)> {
     let k = package(p);
-    if cfg!(target_os = "macos") {
-        format!("{}-{v}-mac.zip", p.name.replace(' ', "-"))
-    } else if cfg!(windows) {
-        format!("KTS.{}.Setup.exe", p.name.replace(' ', "."))
-    } else if uses_deb() {
-        format!("{k}_{v}_{}.deb", if ARM { "arm64" } else { "amd64" })
-    } else {
-        format!("{k}-{v}{}.tar.gz", if ARM { "-arm64" } else { "" })
+    match p.kind {
+        Kind::Crate => vec![],
+        Kind::Spark => ["macos-arm64", "macos-x64", "windows-x64", "linux-arm64", "linux-x64"]
+            .map(|s| (s, format!("spark-{s}{}", if s.starts_with("windows") { ".exe" } else { "" })))
+            .into(),
+        Kind::App => vec![
+            ("macos", format!("{}-{v}-mac.zip", p.name.replace(' ', "-"))),
+            ("windows", format!("KTS.{}.Setup.exe", p.name.replace(' ', "."))),
+            ("deb-arm64", format!("{k}_{v}_arm64.deb")),
+            ("deb-x64", format!("{k}_{v}_amd64.deb")),
+            ("tar-arm64", format!("{k}-{v}-arm64.tar.gz")),
+            ("tar-x64", format!("{k}-{v}.tar.gz")),
+        ],
     }
+}
+
+/// The package for this system and this processor.
+fn my_package(p: &Product, v: &Version) -> String {
+    let arch = if ARM { "arm64" } else { "x64" };
+    let system = match (p.kind, std::env::consts::OS) {
+        (Kind::App, os @ ("macos" | "windows")) => os.to_string(),
+        (Kind::App, _) => format!("{}-{arch}", if uses_deb() { "deb" } else { "tar" }),
+        (_, os) => format!("{os}-{arch}"),
+    };
+    let found = packages(p, v).into_iter().find(|(s, _)| *s == system);
+    found.map_or(system, |(_, file)| file)
 }
 
 pub fn install(p: &Product, v: &Version) -> Res<()> {
@@ -162,13 +180,11 @@ pub fn install(p: &Product, v: &Version) -> Res<()> {
                 return Err(format!("{} is built with Rust, missing here: get it from https://rustup.rs", p.name));
             }
             ui::step("Building with cargo");
-            run(Command::new(c).args(["install", "--locked", "--force", p.source, "--version", &v.to_string()]))
+            run(Command::new(c).args(["install", "--locked", "--force", &p.source, "--version", &v.to_string()]))
         }
         Kind::Spark => {
-            let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
-            let name = format!("spark-{os}-{}{}", if ARM { "arm64" } else { "x64" }, std::env::consts::EXE_SUFFIX);
             let temp = Temp::new()?;
-            replace_self(&net::download(p, v, &name, &temp.0)?)
+            replace_self(&net::download(p, v, &my_package(p, v), &temp.0)?)
         }
         Kind::App => install_app(p, v),
     }
@@ -180,7 +196,7 @@ fn install_app(p: &Product, v: &Version) -> Res<()> {
         return close_it();
     }
     let temp = Temp::new()?;
-    let file = net::download(p, v, &app_file(p, v), &temp.0)?;
+    let file = net::download(p, v, &my_package(p, v), &temp.0)?;
     // A download takes time: it could have been opened in the meantime.
     if is_open(p) {
         return close_it();
@@ -291,6 +307,47 @@ fn replace_self(new: &Path) -> Res<()> {
     io("SPARK", fs::rename(&ready, &me))
 }
 
+/// What install.sh adds to the profile of the shell.
+const PATH_LINES: &str = "\n# SPARK\nexport PATH=\"$HOME/.local/bin:$PATH\"\n";
+
+/// Undoes install.ps1. The program cannot delete itself while it runs, so this
+/// waits for it to end.
+const UNINSTALL: &str = r"$dir = Split-Path $env:SPARK_EXE
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$rest = @($path -split ';' | Where-Object { $_ -and $_ -ne $dir }) -join ';'
+if ($rest -ne $path) { $key.SetValue('Path', $rest, 'ExpandString') }
+$key.Close()
+Wait-Process -Id $env:SPARK_PID -Timeout 30 -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $env:SPARK_EXE
+if (-not (Get-ChildItem -Force $dir)) { Remove-Item -LiteralPath $dir }";
+
+pub fn uninstall_self() -> Res<()> {
+    let me = io("executable", std::env::current_exe())?;
+    if cfg!(windows) {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-Command", UNINSTALL]).env("SPARK_EXE", &me);
+        c.env("SPARK_PID", std::process::id().to_string());
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        return io("cannot run powershell", c.spawn()).map(drop);
+    }
+    io("cannot remove SPARK", fs::remove_file(&me))?;
+    // Other programs in the same folder still need the line in the profile.
+    let bin = home().join(".local/bin");
+    if me.parent() != Some(&bin) || fs::read_dir(&bin).is_ok_and(|mut d| d.next().is_some()) {
+        return Ok(());
+    }
+    let zsh = std::env::var_os("ZDOTDIR").filter(|d| !d.is_empty()).map_or_else(home, PathBuf::from);
+    for profile in [zsh.join(".zshrc"), home().join(".bash_profile"), home().join(".bashrc"), home().join(".profile")] {
+        if let Ok(text) = fs::read_to_string(&profile)
+            && text.contains(PATH_LINES)
+        {
+            io("profile of the shell", fs::write(&profile, text.replace(PATH_LINES, "")))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn clean_up() {
     if cfg!(windows)
         && let Ok(me) = std::env::current_exe()
@@ -311,6 +368,26 @@ mod tests {
         let r = "Blueprint Reader 9.0|9.0\r\nBlueprint 2026.3.0-beta.2|2026.3.0-beta.2\r\n";
         assert_eq!(from_registry(r, "Blueprint").as_deref(), Some("2026.3.0-beta.2"));
         assert_eq!(from_registry(r, "Spiker Scoresheet"), None);
+    }
+
+    #[test]
+    fn every_kind_has_a_package_here() {
+        let v = Version::new(1, 2, 3);
+        let mut p = Product { id: "a-b".into(), name: "A B".into(), kind: Kind::App, source: "x".into() };
+        let names: Vec<_> = packages(&p, &v).into_iter().map(|(_, file)| file).collect();
+        let first = ["A-B-1.2.3-mac.zip", "KTS.A.B.Setup.exe", "kts-a-b_1.2.3_arm64.deb"];
+        assert_eq!(names[..3], first);
+        assert!(names.contains(&my_package(&p, &v)));
+        p.kind = Kind::Spark;
+        assert!(my_package(&p, &v).starts_with("spark-"));
+    }
+
+    #[test]
+    fn knows_what_the_installer_writes() {
+        // The two texts live in different files: they have to stay the same.
+        let line = PATH_LINES.lines().last().unwrap();
+        assert!(include_str!("../install.sh").contains(&format!("line='{line}'")));
+        assert!(include_str!("../install.sh").contains(r"printf '\n# SPARK\n%s\n'"));
     }
 
     #[test]
