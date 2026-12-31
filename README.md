@@ -232,4 +232,4 @@ richiede [Rust](https://rustup.rs)) e `spark`.
 
 ## License
 
-[GPL-2.0-only](LICENSE). Copyright &copy; 2026 KekkoTech Software.
+[GPL-2.0-only](LICENSE). Copyright &copy; 2027 KekkoTech Software.
