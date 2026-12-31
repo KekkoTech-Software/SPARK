@@ -63,7 +63,7 @@ jobs:
           spark settings blueprint --autoupdate
           spark settings --autorun-true
           spark settings | tee list.txt
-          grep -E 'autorun at login .* on ' list.txt
+          grep -E 'autorun \(every 30 min\) .* on ' list.txt
           grep -E 'autoupdate blueprint .* on ' list.txt
           spark autorun
           # On Windows it goes on after answering.

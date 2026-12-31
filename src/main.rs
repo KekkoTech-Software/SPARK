@@ -27,9 +27,9 @@ fn help() {
     line("spark update PRODUCT...", "update only these products");
     line("spark versions PRODUCT", "list the published versions");
     line("spark settings", "show the settings");
-    line("spark settings --autorun-true", "start SPARK in the background at login (--autorun-false: do not)");
-    line("spark settings PRODUCT --autoupdate", "update it at login, --beta for test versions too");
-    line("spark settings PRODUCT --autoupdate-false", "do not update it at login");
+    line("spark settings --autorun-true", "run SPARK in the background every 30 min (--autorun-false: stop)");
+    line("spark settings PRODUCT --autoupdate", "update it automatically, --beta for test versions too");
+    line("spark settings PRODUCT --autoupdate-false", "do not update it automatically");
     line("spark uninstall PRODUCT...", "remove these products, your data stays");
     line("spark uninstall", "remove SPARK itself, the products stay");
     println!();
@@ -200,7 +200,7 @@ fn update_from(p: &Product, installed: &Version, versions: &[Version], beta: boo
 fn show_settings() -> Res<()> {
     let auto = settings::auto()?;
     let (on, off) = (("on".to_string(), ui::GREEN), ("off".to_string(), ui::GRAY));
-    let mut rows = vec![[("autorun at login".into(), ui::TEXT), if settings::autorun() { on.clone() } else { off.clone() }]];
+    let mut rows = vec![[("autorun (every 30 min)".into(), ui::TEXT), if settings::autorun() { on.clone() } else { off.clone() }]];
     rows.extend(products().iter().map(|p| {
         let state = match auto.get(&p.id) {
             Some(true) => ("on, beta".into(), ui::YELLOW),
@@ -213,7 +213,7 @@ fn show_settings() -> Res<()> {
     ui::table(["SETTING", "VALUE"], &rows);
     println!();
     if settings::log().exists() {
-        ui::step(&format!("Last run in the background: {}", settings::log().display()));
+        ui::step(&format!("Background log: {}", settings::log().display()));
         println!();
     }
     Ok(())
@@ -221,7 +221,7 @@ fn show_settings() -> Res<()> {
 
 fn set_autorun(on: bool) -> Res<()> {
     settings::set_autorun(on)?;
-    ui::ok(if on { "SPARK starts in the background at login" } else { "SPARK does not start at login" });
+    ui::ok(if on { "SPARK runs in the background every 30 minutes" } else { "SPARK does not run in the background" });
     if on && settings::auto()?.is_empty() {
         ui::step("No product updates by itself yet: spark settings PRODUCT --autoupdate");
     }
@@ -235,9 +235,9 @@ fn set_autoupdate(id: &str, beta: Option<bool>) -> Res<()> {
         ui::ok(&format!("{} does not update by itself", p.name));
         return Ok(());
     };
-    ui::ok(&format!("{} updates at login{}", p.name, if beta { ", test versions too" } else { "" }));
+    ui::ok(&format!("{} updates automatically{}", p.name, if beta { ", test versions too" } else { "" }));
     if !settings::autorun() {
-        ui::step("SPARK does not start at login yet: spark settings --autorun-true");
+        ui::step("SPARK does not run in the background yet: spark settings --autorun-true");
     }
     if system::takes_password(p) {
         ui::step("Here it takes your administrator password: in the background it can only be skipped");
@@ -245,18 +245,28 @@ fn set_autoupdate(id: &str, beta: Option<bool>) -> Res<()> {
     Ok(())
 }
 
-/// What the login item does. One product at a time, SPARK for last.
+/// What the background runner does. One product at a time, SPARK for last.
 fn autoupdate() -> Res<()> {
+    let Some(_lock) = settings::try_lock() else {
+        return Ok(());
+    };
     let auto = settings::auto()?;
     if auto.is_empty() {
         return Ok(());
     }
-    // At login the network can take a while.
+    println!("\n--- {} ---", settings::timestamp());
+    // At login or right after waking the network can take a while.
+    let mut online = false;
     for _ in 0..30 {
         if catalog::online() {
+            online = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_secs(10));
+    }
+    if !online {
+        ui::step("Offline, will try again in 30 minutes");
+        return Ok(());
     }
     each(products().iter().filter_map(|p| Some((p, *auto.get(&p.id)?))), |(p, beta)| {
         let (installed, versions) = check(p).map_err(|e| format!("{}: {e}", p.name))?;
@@ -311,6 +321,17 @@ fn run() -> Res<()> {
         cache::refresh();
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !matches!(
+        args.as_slice(),
+        ["uninstall", ..]
+            | ["settings", "--autorun-false" | "--autorun-true"]
+            | ["banner"]
+            | ["-V" | "--version"]
+            | ["-h" | "--help" | "help"]
+            | ["autorun", ..]
+    ) {
+        settings::sync_autorun();
+    }
     let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
     match args.as_slice() {
         ["-h" | "--help" | "help"] => help(),
@@ -328,9 +349,10 @@ fn run() -> Res<()> {
         ["settings", "--autorun-false"] => set_autorun(false)?,
         ["settings", id, "--autoupdate" | "--autoupdate-true"] => set_autoupdate(id, Some(beta))?,
         ["settings", id, "--autoupdate-false"] => set_autoupdate(id, None)?,
-        // For the login item.
+        // For the background runner.
         ["autorun"] => settings::start_background()?,
         ["autorun", "now"] => autoupdate()?,
+        ["autorun", "loop"] => settings::run_loop()?,
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
         [] | ["list"] => list(beta)?,

@@ -66,8 +66,8 @@ $ spark
 | `spark update arianna spark` | updates only these |
 | `spark versions blueprint` | lists the published versions |
 | `spark settings` | shows the settings |
-| `spark settings --autorun-true` | starts SPARK in the background at login, `--autorun-false` stops doing it |
-| `spark settings blueprint --autoupdate` | updates it at login, with `--beta` to test versions too. `--autoupdate-false` turns it off |
+| `spark settings --autorun-true` | runs SPARK in the background at login and every 30 minutes, `--autorun-false` stops it |
+| `spark settings blueprint --autoupdate` | updates it automatically, with `--beta` to test versions too. `--autoupdate-false` turns it off |
 | `spark uninstall blueprint` | removes it, your data and settings stay |
 | `spark uninstall` | removes SPARK itself, the products stay |
 
@@ -98,10 +98,11 @@ them, as in the applications themselves.
 - An open application is never touched: close it and try again.
 - On macOS, and on Linux without `.deb`, the old version comes back if the new
   one cannot take its place.
-- At login SPARK updates only the products with `--autoupdate`, once, then it ends. An
-  open application waits for the next login. On Debian and Ubuntu the applications take
-  the administrator password, so in the background they are skipped. On Linux it takes a
-  desktop. `spark settings` says where the log is.
+- In the background SPARK updates only the products with `--autoupdate`, at login and
+  every 30 minutes. Transient download errors are retried automatically, and an open
+  application or offline computer is tried again on the next check. On Debian and Ubuntu
+  the applications take the administrator password, so in the background they are
+  skipped. On Linux it takes a desktop. `spark settings` says where the log is.
 - Colors turn off with `NO_COLOR=1`, and by themselves in a pipe.
 - SPARK remembers the published versions for 5 minutes, because GitHub allows 60
   requests an hour for each network. `--refresh` asks again. `GITHUB_TOKEN`, if set,
@@ -183,8 +184,8 @@ Poi apri un nuovo terminale e scrivi `spark`.
 | `spark update arianna spark` | aggiorna solo questi |
 | `spark versions blueprint` | elenca le versioni pubblicate |
 | `spark settings` | mostra le impostazioni |
-| `spark settings --autorun-true` | avvia SPARK in background all'accesso, con `--autorun-false` smette |
-| `spark settings blueprint --autoupdate` | lo aggiorna all'accesso, con `--beta` anche alle versioni di prova. `--autoupdate-false` lo disattiva |
+| `spark settings --autorun-true` | avvia SPARK in background all'accesso e ogni 30 minuti, con `--autorun-false` smette |
+| `spark settings blueprint --autoupdate` | lo aggiorna in automatico, con `--beta` anche alle versioni di prova. `--autoupdate-false` lo disattiva |
 | `spark uninstall blueprint` | lo toglie, i tuoi dati e le impostazioni restano |
 | `spark uninstall` | toglie SPARK stesso, i prodotti restano |
 
@@ -204,10 +205,12 @@ richiede [Rust](https://rustup.rs)) e `spark`.
 - Su Debian e Ubuntu serve la password di amministratore, perché installa `apt`.
 - SPARK ricorda per 5 minuti le versioni pubblicate, perché GitHub accetta 60 richieste
   l'ora per rete. Con `--refresh` ricontrolla subito.
-- All'accesso SPARK aggiorna solo i prodotti con `--autoupdate`, una volta, poi si
-  chiude. Un'applicazione aperta aspetta l'accesso successivo. Su Debian e Ubuntu le
-  applicazioni richiedono la password di amministratore, quindi in background vengono
-  saltate. Su Linux serve un ambiente desktop. `spark settings` dice dov'è il registro.
+- In background SPARK aggiorna solo i prodotti con `--autoupdate`, all'accesso e ogni
+  30 minuti. I download interrotti vengono ritentati in automatico, e un'applicazione
+  aperta o l'assenza di rete vengono ricontrollati al giro successivo. Su Debian e
+  Ubuntu le applicazioni richiedono la password di amministratore, quindi in background
+  vengono saltate. Su Linux serve un ambiente desktop. `spark settings` dice dov'è il
+  registro.
 - I colori si spengono con `NO_COLOR=1`, e da soli quando l'uscita va in un file.
 
 ### Aggiungere un prodotto

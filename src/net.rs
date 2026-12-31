@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const API: &str = "https://api.github.com/repos/KekkoTech-Software";
 
@@ -25,8 +26,20 @@ fn curl() -> Command {
     c
 }
 
+const DOWNLOAD_TRIES: usize = 3;
+
+fn retryable(err: &str) -> bool {
+    !["rate limit", "403", "404", "429"].iter().any(|s| err.contains(s))
+}
+
 fn get(url: &str) -> Res<String> {
-    request(url, "60")
+    match request(url, "60") {
+        Err(e) if retryable(&e) => {
+            std::thread::sleep(Duration::from_secs(2));
+            request(url, "60")
+        }
+        other => other,
+    }
 }
 
 /// For what SPARK can do without: does not make anyone wait.
@@ -144,21 +157,49 @@ pub fn download(p: &Product, v: &Version, name: &str, dir: &Path) -> Res<PathBuf
     let a = asset(&text, name)?;
     ui::step(name);
     let path = dir.join(name);
-    let mut child = curl().arg("-o").arg(&path).arg(&a.url).spawn().map_err(|e| format!("cannot run curl: {e}"))?;
-    ui::progress(
-        a.size,
-        || std::fs::metadata(&path).map_or(0, |m| m.len()),
-        || child.try_wait().map_err(|e| e.to_string()).transpose(),
-    )?;
-    let r = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !r.status.success() {
-        return Err(format!("download failed: {}", String::from_utf8_lossy(&r.stderr).trim()));
+    for attempt in 1..=DOWNLOAD_TRIES {
+        if attempt > 1 {
+            ui::step(&format!("Retrying download ({attempt}/{DOWNLOAD_TRIES})"));
+        }
+        let mut child = curl()
+            .args(["--speed-limit", "1024", "--speed-time", "60"])
+            .arg("-o")
+            .arg(&path)
+            .arg(&a.url)
+            .spawn()
+            .map_err(|e| format!("cannot run curl: {e}"))?;
+        let wait_err = ui::progress(
+            a.size,
+            || std::fs::metadata(&path).map_or(0, |m| m.len()),
+            || child.try_wait().map_err(|e| e.to_string()).transpose(),
+        );
+        let result: Result<(), (String, bool)> = match wait_err {
+            Err(e) => Err((e, true)),
+            Ok(_) => {
+                let r = child.wait_with_output().map_err(|e| e.to_string())?;
+                if !r.status.success() {
+                    let msg = format!("download failed: {}", String::from_utf8_lossy(&r.stderr).trim());
+                    let can_retry = retryable(&msg);
+                    Err((msg, can_retry))
+                } else if ui::spin("Verifying the checksum", || sha256(&path))? != a.sha256 {
+                    Err((format!("{name} arrived damaged (wrong checksum): refusing to install it"), true))
+                } else {
+                    ui::ok(&format!("Downloaded and verified, {:.1} MB", a.size as f64 / 1e6));
+                    return Ok(path);
+                }
+            }
+        };
+        if let Err((msg, can_retry)) = result {
+            let _ = std::fs::remove_file(&path);
+            if attempt < DOWNLOAD_TRIES && can_retry {
+                ui::step(&msg);
+                std::thread::sleep(Duration::from_secs(3 * attempt as u64));
+                continue;
+            }
+            return Err(msg);
+        }
     }
-    if ui::spin("Verifying the checksum", || sha256(&path))? != a.sha256 {
-        return Err(format!("{name} arrived damaged (wrong checksum): refusing to install it"));
-    }
-    ui::ok(&format!("Downloaded and verified, {:.1} MB", a.size as f64 / 1e6));
-    Ok(path)
+    unreachable!()
 }
 
 #[cfg(test)]
@@ -189,5 +230,14 @@ mod tests {
         let sum = sha256(&f).unwrap();
         std::fs::remove_file(&f).unwrap();
         assert_eq!(sum, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn retryable_errors() {
+        assert!(retryable("download failed: curl: (56) Recv failure: Connection reset by peer"));
+        assert!(!retryable("GitHub's rate limit is over for this network, try again in an hour"));
+        assert!(!retryable("curl: (22) The requested URL returned error: 403"));
+        assert!(!retryable("curl: (22) The requested URL returned error: 404"));
+        assert!(!retryable("curl: (22) The requested URL returned error: 429"));
     }
 }
