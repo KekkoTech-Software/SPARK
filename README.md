@@ -40,6 +40,22 @@ powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Softwa
 
 Then open a new terminal and run `spark`.
 
+**Install SPARK + SPARK GUI together**
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.sh | sh
+```
+
+**Windows 10 and 11**
+
+```powershell
+powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.ps1 | Out-String | iex"
+```
+
+If you already have SPARK installed, run `spark install spark-gui`.
+
 ### Use
 
 ```
@@ -173,6 +189,22 @@ powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Softwa
 ```
 
 Poi apri un nuovo terminale e scrivi `spark`.
+
+**Installare insieme SPARK + SPARK GUI**
+
+**macOS e Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.sh | sh
+```
+
+**Windows 10 e 11**
+
+```powershell
+powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.ps1 | Out-String | iex"
+```
+
+Se hai già installato SPARK, basta `spark install spark-gui`.
 
 ### Uso
 
