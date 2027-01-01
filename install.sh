@@ -3,7 +3,7 @@
 # Copyright (c) 2026 KekkoTech Software
 #
 # Installs SPARK on macOS and Linux:
-#   curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh | sh
+#   curl -fsSL https://downloads.kekkotech.com/spark/install.sh | sh
 set -eu
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then

@@ -3,7 +3,7 @@
 # Copyright (c) 2026-2027 KekkoTech Software
 #
 # Installs SPARK and SPARK GUI on macOS and Linux:
-#   curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.sh | sh
+#   curl -fsSL https://downloads.kekkotech.com/spark/install-gui.sh | sh
 set -eu
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -25,7 +25,7 @@ find_spark() {
 
 # All in a function: an interrupted download never runs half a script.
 main() {
-    install_url=${SPARK_INSTALL_URL:-https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh}
+    install_url=${SPARK_INSTALL_URL:-https://downloads.kekkotech.com/spark/install.sh}
     spark=$(find_spark || true)
 
     if [ -z "$spark" ]; then

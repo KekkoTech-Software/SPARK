@@ -2,12 +2,12 @@
 # Copyright (c) 2026-2027 KekkoTech Software
 #
 # Installs SPARK and SPARK GUI on Windows, from PowerShell or from the Command Prompt:
-#   powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.ps1 | Out-String | iex"
+#   powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install-gui.ps1 | Out-String | iex"
 # ASCII only: the encoding of the console changes from one computer to another.
 
 & {
     $ErrorActionPreference = 'Stop'
-    $installUrl = if ($env:SPARK_INSTALL_URL) { $env:SPARK_INSTALL_URL } else { 'https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1' }
+    $installUrl = if ($env:SPARK_INSTALL_URL) { $env:SPARK_INSTALL_URL } else { 'https://downloads.kekkotech.com/spark/install.ps1' }
 
     function Find-Spark {
         $localExe = Join-Path $env:LOCALAPPDATA 'Programs\SPARK\spark.exe'

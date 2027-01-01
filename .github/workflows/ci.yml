@@ -94,28 +94,37 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: spark-linux-x64 }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: spark-linux-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, file: spark-macos-x64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, file: spark-macos-arm64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, file: spark-windows-x64.exe }
+          - { os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { os: macos-latest, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { os: windows-latest, targets: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.targets }}
       - name: The tag must match Cargo.toml
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       # Static C runtime: no Visual C++ package to install first.
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: |
+          mkdir -p dist
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$target"
+            case "$target" in
+              x86_64-unknown-linux-musl) cp "target/$target/release/spark" dist/spark-linux-x64 ;;
+              aarch64-unknown-linux-musl) cp "target/$target/release/spark" dist/spark-linux-arm64 ;;
+              x86_64-apple-darwin) cp "target/$target/release/spark" dist/spark-macos-x64 ;;
+              aarch64-apple-darwin) cp "target/$target/release/spark" dist/spark-macos-arm64 ;;
+              x86_64-pc-windows-msvc) cp "target/$target/release/spark.exe" dist/spark-windows-x64.exe ;;
+            esac
+          done
         env:
           RUSTFLAGS: -D warnings -C target-feature=+crt-static
-      - run: mkdir dist && cp target/${{ matrix.target }}/release/spark${{ runner.os == 'Windows' && '.exe' || '' }} dist/${{ matrix.file }}
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.file }}
+          name: build-${{ matrix.os }}
           path: dist
 
   release:

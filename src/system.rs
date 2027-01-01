@@ -434,6 +434,47 @@ pub fn clean_up() {
     }
 }
 
+/// Opens an installed desktop application without blocking the terminal.
+pub fn launch(p: &Product) -> Res<()> {
+    if p.kind != Kind::App {
+        return Err(format!("{} is a command-line tool, not a desktop application", p.name));
+    }
+    if installed(p)?.is_none() {
+        return Err(format!("{} is not installed: spark install {}", p.name, p.id));
+    }
+    if cfg!(target_os = "macos") {
+        return run(Command::new("open").arg(mac_app(p)));
+    }
+    if cfg!(windows) {
+        let registry = output("powershell", &["-NoProfile", "-Command", REGISTRY]).unwrap_or_default();
+        let command = from_registry(&registry, &p.name).map(|(_, command)| command).unwrap_or_default();
+        let (program, _) = split_command(&command).ok_or_else(|| format!("cannot find where {} is installed", p.name))?;
+        let exe = Path::new(program)
+            .parent()
+            .map(|dir| dir.join(format!("{}.exe", p.name)))
+            .ok_or_else(|| format!("cannot find executable for {}", p.name))?;
+        let mut c = Command::new(exe);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::os::windows::process::CommandExt::creation_flags(&mut c, CREATE_NO_WINDOW);
+        }
+        return io(&format!("cannot open {}", p.name), c.spawn()).map(drop);
+    }
+    let candidates = [
+        PathBuf::from(format!("/opt/{}/{}", p.name, package(p))),
+        linux_dir(p).join(package(p)),
+        PathBuf::from(package(p)),
+    ];
+    let exe = candidates.iter().find(|path| path.is_file()).unwrap_or(&candidates[2]);
+    let mut c = Command::new(exe);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    io(&format!("cannot open {}", p.name), c.spawn()).map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +528,13 @@ mod tests {
         assert!(!new.exists() && !temp.0.join(".app.old").exists());
         assert!(swap(&new, &dir).is_err());
         assert!(dir.exists());
+    }
+
+    #[test]
+    fn launch_rejects_non_app_products() {
+        let crate_p = Product { id: "arianna".into(), name: "Arianna".into(), kind: Kind::Crate, source: "kts-arianna".into() };
+        let spark_p = Product { id: "spark".into(), name: "SPARK".into(), kind: Kind::Spark, source: "SPARK".into() };
+        assert!(launch(&crate_p).unwrap_err().contains("not a desktop application"));
+        assert!(launch(&spark_p).unwrap_err().contains("not a desktop application"));
     }
 }

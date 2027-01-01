@@ -21,8 +21,11 @@ fn help() {
     let section = |name: &str| println!("  {}", ui::bold(ui::ORANGE, name));
     let line = |left: &str, right: &str| println!("    {} {right}", ui::paint(ui::YELLOW, &format!("{left:<44}")));
     section("COMMANDS");
-    line("spark", "what is installed, what can be updated");
+    line("spark", "what is installed, what can be updated (alias: status)");
+    line("spark gui", "open SPARK GUI");
+    line("spark open PRODUCT", "open an installed desktop application");
     line("spark install PRODUCT[@VERSION]", "install the latest version, or the given one");
+    line("spark install --all", "install all available products");
     line("spark update --all", "update everything that is installed");
     line("spark update PRODUCT...", "update only these products");
     line("spark versions PRODUCT", "list the published versions");
@@ -30,7 +33,10 @@ fn help() {
     line("spark settings --autorun-true", "run SPARK in the background every 30 min (--autorun-false: stop)");
     line("spark settings PRODUCT --autoupdate", "update it automatically, --beta for test versions too");
     line("spark settings PRODUCT --autoupdate-false", "do not update it automatically");
+    line("spark settings --all --autoupdate", "enable automatic updates for all products (--autoupdate-false: off)");
+    line("spark log", "show the background update log");
     line("spark uninstall PRODUCT...", "remove these products, your data stays");
+    line("spark uninstall --all", "remove all installed products (keeps SPARK)");
     line("spark uninstall", "remove SPARK itself, the products stay");
     println!();
     section("OPTIONS");
@@ -269,6 +275,88 @@ fn apply(p: &Product, from: Option<&Version>, to: &Version) -> Res<()> {
     Ok(())
 }
 
+fn open_app(id: &str) -> Res<()> {
+    let p = find(id)?;
+    system::launch(p)?;
+    ui::ok(&format!("Opening {}", p.name));
+    Ok(())
+}
+
+fn show_log() -> Res<()> {
+    let path = settings::log();
+    if !path.exists() {
+        ui::step("No background log yet");
+        return Ok(());
+    }
+    let text = system::io("log", std::fs::read_to_string(&path))?;
+    if text.trim().is_empty() {
+        ui::step("Background log is empty");
+    } else {
+        print!("{text}");
+    }
+    Ok(())
+}
+
+fn set_autoupdate_all(beta: Option<bool>) -> Res<()> {
+    let mut needs_password = false;
+    for p in products() {
+        settings::set_auto(&p.id, beta)?;
+        if beta.is_some() && system::takes_password(p) {
+            needs_password = true;
+        }
+    }
+    match beta {
+        None => ui::ok("No product updates by itself"),
+        Some(is_beta) => {
+            ui::ok(&format!(
+                "All products update automatically{}",
+                if is_beta { ", test versions too" } else { "" }
+            ));
+            if !settings::autorun() {
+                ui::step("SPARK does not run in the background yet: spark settings --autorun-true");
+            }
+            if needs_password {
+                ui::step("Some products take your administrator password: in the background they can only be skipped");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_all(beta: bool) -> Res<()> {
+    let targets: Vec<_> = products()
+        .iter()
+        .filter(|p| p.kind != Kind::Spark)
+        .collect();
+    each(targets, |p| {
+        let (installed, versions) = check(p)?;
+        if let Some(i) = installed {
+            ui::ok(&format!("{} {i} is already installed", p.name));
+            return Ok(());
+        }
+        let latest = newest(&versions, None, beta)
+            .ok_or_else(|| format!("{} has no stable version yet, try --beta", p.name))?;
+        apply(p, None, latest)
+    })
+}
+
+fn uninstall_all() -> Res<()> {
+    let mut installed_ids = Vec::new();
+    for p in products() {
+        if p.kind == Kind::Spark {
+            continue;
+        }
+        if system::installed(p)?.is_some() {
+            installed_ids.push(p.id.as_str());
+        }
+    }
+    if installed_ids.is_empty() {
+        ui::ok("No products are installed");
+        return Ok(());
+    }
+    each(installed_ids, |id| uninstall(id))
+}
+
 fn uninstall(id: &str) -> Res<()> {
     let p = find(id)?;
     let version = system::installed(p)?.ok_or_else(|| format!("{} is not installed", p.name))?;
@@ -447,8 +535,8 @@ fn run() -> Res<()> {
         settings::sync_autorun();
     }
     let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
-    if json && !matches!(args.as_slice(), [] | ["list"] | ["settings"] | ["versions", _]) {
-        return see_help("--json is supported for list, versions and settings");
+    if json && !matches!(args.as_slice(), [] | ["list"] | ["status"] | ["settings"] | ["versions", _]) {
+        return see_help("--json is supported for list, status, versions and settings");
     }
     match args.as_slice() {
         ["-h" | "--help" | "help"] => help(),
@@ -461,9 +549,15 @@ fn run() -> Res<()> {
             None => Ok(()),
         })?,
         ["update", rest @ ..] if rest.contains(&"--all") => return see_help("--all updates everything, name no product"),
+        ["install", "--all"] => install_all(beta)?,
+        ["install", rest @ ..] if rest.contains(&"--all") => return see_help("--all installs everything, name no product"),
+        ["uninstall", "--all"] => uninstall_all()?,
+        ["uninstall", rest @ ..] if rest.contains(&"--all") => return see_help("--all removes everything, name no product"),
         ["settings"] => show_settings(json)?,
         ["settings", "--autorun-true"] => set_autorun(true)?,
         ["settings", "--autorun-false"] => set_autorun(false)?,
+        ["settings", "--all", "--autoupdate" | "--autoupdate-true"] => set_autoupdate_all(Some(beta))?,
+        ["settings", "--all", "--autoupdate-false"] => set_autoupdate_all(None)?,
         ["settings", id, "--autoupdate" | "--autoupdate-true"] => set_autoupdate(id, Some(beta))?,
         ["settings", id, "--autoupdate-false"] => set_autoupdate(id, None)?,
         // For the background runner.
@@ -472,7 +566,10 @@ fn run() -> Res<()> {
         ["autorun", "loop"] => settings::run_loop()?,
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
-        [] | ["list"] => list(beta, json)?,
+        [] | ["list"] | ["status"] => list(beta, json)?,
+        ["gui"] => open_app("spark-gui")?,
+        ["open", id] => open_app(id)?,
+        ["log"] => show_log()?,
         ["uninstall"] => uninstall("spark")?,
         ["uninstall", names @ ..] => each(names, |n| uninstall(n))?,
         // For who adds a product, see the README.

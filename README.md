@@ -29,13 +29,13 @@ Un solo comando che installa e aggiorna i programmi KekkoTech.
 **macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh | sh
+curl -fsSL https://downloads.kekkotech.com/spark/install.sh | sh
 ```
 
 **Windows 10 and 11**, from PowerShell or from the Command Prompt
 
 ```powershell
-powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1 | Out-String | iex"
+powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install.ps1 | Out-String | iex"
 ```
 
 Then open a new terminal and run `spark`.
@@ -45,13 +45,13 @@ Then open a new terminal and run `spark`.
 **macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.sh | sh
+curl -fsSL https://downloads.kekkotech.com/spark/install-gui.sh | sh
 ```
 
 **Windows 10 and 11**
 
 ```powershell
-powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.ps1 | Out-String | iex"
+powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install-gui.ps1 | Out-String | iex"
 ```
 
 If you already have SPARK installed, run `spark install spark-gui`.
@@ -74,9 +74,12 @@ $ spark
 
 | Command | What it does |
 |---|---|
-| `spark` | what is installed, what can be updated |
+| `spark` | what is installed, what can be updated (`spark status` does the same) |
+| `spark gui` | opens SPARK GUI |
+| `spark open blueprint` | opens an installed desktop application |
 | `spark install blueprint` | installs the latest version for your system |
 | `spark install blueprint@2026.2.0` | installs that version, older ones too |
+| `spark install --all` | installs all available products |
 | `spark update --all` | updates everything that is installed, SPARK included. `spark update` does the same |
 | `spark update --all --beta` | the same, test versions included |
 | `spark update arianna spark` | updates only these |
@@ -84,7 +87,10 @@ $ spark
 | `spark settings` | shows the settings |
 | `spark settings --autorun-true` | runs SPARK in the background at login and every 30 minutes, `--autorun-false` stops it |
 | `spark settings blueprint --autoupdate` | updates it automatically, with `--beta` to test versions too. `--autoupdate-false` turns it off |
+| `spark settings --all --autoupdate` | enables automatic updates for all products (`--autoupdate-false` turns them off) |
+| `spark log` | prints the background update log |
 | `spark uninstall blueprint` | removes it, your data and settings stay |
+| `spark uninstall --all` | removes all installed products (keeps SPARK) |
 | `spark uninstall` | removes SPARK itself, the products stay |
 
 `--beta` also considers test versions. Those who already have one keep receiving
@@ -179,13 +185,13 @@ electron-builder makes with the configuration of Blueprint:
 **macOS e Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.sh | sh
+curl -fsSL https://downloads.kekkotech.com/spark/install.sh | sh
 ```
 
 **Windows 10 e 11**, da PowerShell o dal Prompt dei comandi
 
 ```powershell
-powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1 | Out-String | iex"
+powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install.ps1 | Out-String | iex"
 ```
 
 Poi apri un nuovo terminale e scrivi `spark`.
@@ -195,13 +201,13 @@ Poi apri un nuovo terminale e scrivi `spark`.
 **macOS e Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.sh | sh
+curl -fsSL https://downloads.kekkotech.com/spark/install-gui.sh | sh
 ```
 
 **Windows 10 e 11**
 
 ```powershell
-powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install-gui.ps1 | Out-String | iex"
+powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install-gui.ps1 | Out-String | iex"
 ```
 
 Se hai già installato SPARK, basta `spark install spark-gui`.
@@ -210,9 +216,12 @@ Se hai già installato SPARK, basta `spark install spark-gui`.
 
 | Comando | Cosa fa |
 |---|---|
-| `spark` | cosa è installato, cosa si può aggiornare |
+| `spark` | cosa è installato, cosa si può aggiornare (anche `spark status`) |
+| `spark gui` | apre SPARK GUI |
+| `spark open blueprint` | apre un'applicazione desktop installata |
 | `spark install blueprint` | installa l'ultima versione adatta al tuo sistema |
 | `spark install blueprint@2026.2.0` | installa quella versione, anche più vecchia |
+| `spark install --all` | installa tutti i prodotti disponibili |
 | `spark update --all` | aggiorna tutto quello che è installato, SPARK compreso. `spark update` fa lo stesso |
 | `spark update --all --beta` | lo stesso, comprese le versioni di prova |
 | `spark update arianna spark` | aggiorna solo questi |
@@ -220,7 +229,10 @@ Se hai già installato SPARK, basta `spark install spark-gui`.
 | `spark settings` | mostra le impostazioni |
 | `spark settings --autorun-true` | avvia SPARK in background all'accesso e ogni 30 minuti, con `--autorun-false` smette |
 | `spark settings blueprint --autoupdate` | lo aggiorna in automatico, con `--beta` anche alle versioni di prova. `--autoupdate-false` lo disattiva |
+| `spark settings --all --autoupdate` | attiva gli aggiornamenti automatici per tutti i prodotti (`--autoupdate-false` li disattiva) |
+| `spark log` | mostra il registro degli aggiornamenti in background |
 | `spark uninstall blueprint` | lo toglie, i tuoi dati e le impostazioni restano |
+| `spark uninstall --all` | toglie tutti i prodotti installati (lascia SPARK) |
 | `spark uninstall` | toglie SPARK stesso, i prodotti restano |
 
 Con `--beta` si considerano anche le versioni di prova. Chi ne ha già una continua a

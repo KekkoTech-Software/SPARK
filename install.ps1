@@ -2,7 +2,7 @@
 # Copyright (c) 2026 KekkoTech Software
 #
 # Installs SPARK on Windows, from PowerShell or from the Command Prompt:
-#   powershell -c "curl.exe -fsSL https://raw.githubusercontent.com/KekkoTech-Software/SPARK/main/install.ps1 | Out-String | iex"
+#   powershell -c "curl.exe -fsSL https://downloads.kekkotech.com/spark/install.ps1 | Out-String | iex"
 # ASCII only: the encoding of the console changes from one computer to another.
 
 & {
