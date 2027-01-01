@@ -36,6 +36,7 @@ fn help() {
     section("OPTIONS");
     line("--beta", "consider test versions too (beta, rc)");
     line("--refresh", "ask again, without the versions of the last 5 minutes");
+    line("--json", "print machine-readable JSON (list, versions, settings)");
     line("--version", "print the version of SPARK");
     line("--help", "print this page");
     println!();
@@ -78,12 +79,116 @@ fn status() -> Vec<Status> {
     })
 }
 
-fn list(beta: bool) -> Res<()> {
+fn kind_str(kind: Kind) -> &'static str {
+    match kind {
+        Kind::App => "app",
+        Kind::Crate => "crate",
+        Kind::Spark => "spark",
+    }
+}
+
+fn product_list_json(beta: bool, entries: &[(&Product, Status)]) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|(p, (installed, versions))| {
+            let mut err_parts = Vec::new();
+            let inst = match installed {
+                Ok(v) => v.as_ref(),
+                Err(e) => {
+                    err_parts.push(e.clone());
+                    None
+                }
+            };
+            let vers = match versions {
+                Ok(v) => v.as_slice(),
+                Err(e) => {
+                    err_parts.push(e.clone());
+                    &[]
+                }
+            };
+            let latest = newest(vers, inst, beta);
+            let error = (!err_parts.is_empty()).then(|| err_parts.join("; "));
+            let state = match (latest, inst) {
+                _ if error.is_some() => "error",
+                (Some(l), Some(i)) if l > i => "update_available",
+                (_, Some(_)) => "up_to_date",
+                _ => "not_installed",
+            };
+            serde_json::json!({
+                "id": p.id,
+                "name": p.name,
+                "type": kind_str(p.kind),
+                "source": p.source,
+                "installed": inst.map(ToString::to_string),
+                "latest": latest.map(ToString::to_string),
+                "status": state,
+                "error": error,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "spark_version": env!("CARGO_PKG_VERSION"),
+        "beta": beta,
+        "products": items,
+    })
+}
+
+fn versions_json(p: &Product, installed: Option<&Version>, versions: &[Version]) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = versions
+        .iter()
+        .map(|v| serde_json::json!({ "version": v.to_string(), "prerelease": !v.pre.is_empty() }))
+        .collect();
+    serde_json::json!({
+        "id": p.id,
+        "name": p.name,
+        "installed": installed.map(ToString::to_string),
+        "versions": items,
+    })
+}
+
+fn settings_json(autorun: bool, log_path: &std::path::Path, auto: &settings::Auto, all: &[Product]) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = all
+        .iter()
+        .map(|p| {
+            let entry = auto.get(&p.id);
+            serde_json::json!({
+                "id": p.id,
+                "name": p.name,
+                "autoupdate": entry.is_some(),
+                "beta": entry.copied().unwrap_or(false),
+                "takes_password": system::takes_password(p),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "autorun": autorun,
+        "interval_minutes": settings::INTERVAL.as_secs() / 60,
+        "log_path": log_path.to_string_lossy(),
+        "log_exists": log_path.exists(),
+        "products": items,
+    })
+}
+
+fn list(beta: bool, json: bool) -> Res<()> {
+    let entries: Vec<_> = products().iter().zip(status()).collect();
+    if json {
+        let mut problems = Vec::new();
+        for (p, (installed, versions)) in &entries {
+            if let Err(e) = installed {
+                problems.push(format!("{}: {e}", p.name));
+            }
+            if let Err(e) = versions {
+                problems.push(format!("{}: {e}", p.name));
+            }
+        }
+        println!("{}", serde_json::to_string_pretty(&product_list_json(beta, &entries)).map_err(|e| e.to_string())?);
+        return if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) };
+    }
     ui::banner();
     let mut problems = Vec::new();
     let mut updates = 0;
     let mut rows = Vec::new();
-    for (p, (installed, versions)) in products().iter().zip(status()) {
+    for (p, (installed, versions)) in entries {
         let failed = installed.is_err() || versions.is_err();
         let mut keep = |e: String| problems.push(format!("{}: {e}", p.name));
         let installed = installed.unwrap_or_else(|e| {
@@ -197,8 +302,13 @@ fn update_from(p: &Product, installed: &Version, versions: &[Version], beta: boo
     }
 }
 
-fn show_settings() -> Res<()> {
+fn show_settings(json: bool) -> Res<()> {
     let auto = settings::auto()?;
+    if json {
+        let payload = settings_json(settings::autorun(), &settings::log(), &auto, products());
+        println!("{}", serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
     let (on, off) = (("on".to_string(), ui::GREEN), ("off".to_string(), ui::GRAY));
     let mut rows = vec![[("autorun (every 30 min)".into(), ui::TEXT), if settings::autorun() { on.clone() } else { off.clone() }]];
     rows.extend(products().iter().map(|p| {
@@ -317,6 +427,10 @@ fn run() -> Res<()> {
         args.len() != before
     };
     let beta = flag("--beta");
+    let json = flag("--json");
+    if json {
+        ui::set_quiet(true);
+    }
     if flag("--refresh") {
         cache::refresh();
     }
@@ -333,6 +447,9 @@ fn run() -> Res<()> {
         settings::sync_autorun();
     }
     let see_help = |what: &str| Err(format!("{what}. See: spark --help"));
+    if json && !matches!(args.as_slice(), [] | ["list"] | ["settings"] | ["versions", _]) {
+        return see_help("--json is supported for list, versions and settings");
+    }
     match args.as_slice() {
         ["-h" | "--help" | "help"] => help(),
         // For the installers: the logo lives in one place only.
@@ -344,7 +461,7 @@ fn run() -> Res<()> {
             None => Ok(()),
         })?,
         ["update", rest @ ..] if rest.contains(&"--all") => return see_help("--all updates everything, name no product"),
-        ["settings"] => show_settings()?,
+        ["settings"] => show_settings(json)?,
         ["settings", "--autorun-true"] => set_autorun(true)?,
         ["settings", "--autorun-false"] => set_autorun(false)?,
         ["settings", id, "--autoupdate" | "--autoupdate-true"] => set_autoupdate(id, Some(beta))?,
@@ -355,7 +472,7 @@ fn run() -> Res<()> {
         ["autorun", "loop"] => settings::run_loop()?,
         [first, ..] if first.starts_with('-') => return see_help("unknown option"),
         [_, rest @ ..] if rest.iter().any(|a| a.starts_with('-')) => return see_help("unknown option"),
-        [] | ["list"] => list(beta)?,
+        [] | ["list"] => list(beta, json)?,
         ["uninstall"] => uninstall("spark")?,
         ["uninstall", names @ ..] => each(names, |n| uninstall(n))?,
         // For who adds a product, see the README.
@@ -367,10 +484,20 @@ fn run() -> Res<()> {
         ["update", names @ ..] => each(names, |n| update(find(n)?, beta))?,
         ["versions", id] => {
             let p = find(id)?;
-            let mut versions = ui::spin("Reading versions", || net::versions(p))?;
-            versions.sort_by(|a, b| b.cmp(a));
-            for v in versions {
-                println!("{}", ui::paint(if v.pre.is_empty() { ui::GREEN } else { ui::GRAY }, &v.to_string()));
+            if json {
+                let (installed, mut versions) = check(p)?;
+                versions.sort_by(|a, b| b.cmp(a));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&versions_json(p, installed.as_ref(), &versions))
+                        .map_err(|e| e.to_string())?
+                );
+            } else {
+                let mut versions = ui::spin("Reading versions", || net::versions(p))?;
+                versions.sort_by(|a, b| b.cmp(a));
+                for v in versions {
+                    println!("{}", ui::paint(if v.pre.is_empty() { ui::GREEN } else { ui::GRAY }, &v.to_string()));
+                }
             }
         }
         _ => return see_help("invalid command"),
@@ -413,5 +540,36 @@ mod tests {
         assert_eq!(find("Blueprint").unwrap().name, "Blueprint");
         assert!(find("other").is_err());
         assert!(parse("../../x").is_none());
+    }
+
+    #[test]
+    fn formats_json_outputs() {
+        let p_up = Product { id: "blueprint".into(), name: "Blueprint".into(), kind: Kind::App, source: "Blueprint-Releases".into() };
+        let p_err = Product { id: "arianna".into(), name: "Arianna".into(), kind: Kind::Crate, source: "kts-arianna".into() };
+        let entries = [
+            (&p_up, (Ok(Some(v("2026.2.0"))), Ok(vec![v("2026.2.0"), v("2026.2.1"), v("2027.1.0-rc.1")]))),
+            (&p_err, (Ok(None), Err("offline".into()))),
+        ];
+        let j = product_list_json(false, &entries);
+        assert_eq!(j["beta"], false);
+        assert_eq!(j["products"][0]["status"], "update_available");
+        assert_eq!(j["products"][0]["installed"], "2026.2.0");
+        assert_eq!(j["products"][0]["latest"], "2026.2.1");
+        assert_eq!(j["products"][1]["status"], "error");
+        assert_eq!(j["products"][1]["error"], "offline");
+
+        let vj = versions_json(&p_up, Some(&v("2026.2.0")), &[v("2027.1.0-rc.1"), v("2026.2.0")]);
+        assert_eq!(vj["id"], "blueprint");
+        assert_eq!(vj["installed"], "2026.2.0");
+        assert_eq!(vj["versions"][0]["prerelease"], true);
+        assert_eq!(vj["versions"][1]["prerelease"], false);
+
+        let mut auto = settings::Auto::new();
+        auto.insert("blueprint".into(), true);
+        let sj = settings_json(true, std::path::Path::new("/tmp/nonexistent-spark.log"), &auto, &[p_up]);
+        assert_eq!(sj["autorun"], true);
+        assert_eq!(sj["interval_minutes"], 30);
+        assert_eq!(sj["products"][0]["autoupdate"], true);
+        assert_eq!(sj["products"][0]["beta"], true);
     }
 }

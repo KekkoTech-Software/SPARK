@@ -6,6 +6,7 @@
 
 use std::io::{IsTerminal, Write, stdout};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const SPARK: [&str; 6] = [
@@ -31,9 +32,19 @@ pub const TEXT: u8 = 0;
 const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const TICK: Duration = Duration::from_millis(80);
 
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Silences ANSI styling, spinners and progress bars (used for `--json`).
+pub fn set_quiet(on: bool) {
+    QUIET.store(on, Ordering::Relaxed);
+}
+
 /// Whether colors and animations can be used.
 fn fancy() -> bool {
     static FANCY: OnceLock<bool> = OnceLock::new();
+    if QUIET.load(Ordering::Relaxed) {
+        return false;
+    }
     *FANCY.get_or_init(|| {
         stdout().is_terminal()
             && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
@@ -127,7 +138,7 @@ fn redraw(line: &str) {
 
 /// Runs `work` while a spinner turns next to `label`.
 pub fn spin<T: Send>(label: &str, work: impl FnOnce() -> T + Send) -> T {
-    if !fancy() {
+    if QUIET.load(Ordering::Relaxed) || !fancy() {
         return work();
     }
     std::thread::scope(|scope| {

@@ -104,6 +104,7 @@ them, as in the applications themselves.
   the applications take the administrator password, so in the background they are
   skipped. On Linux it takes a desktop. `spark settings` says where the log is.
 - Colors turn off with `NO_COLOR=1`, and by themselves in a pipe.
+- Add `--json` to `spark`, `spark list`, `spark versions PRODUCT`, or `spark settings` for machine-readable JSON output.
 - SPARK remembers the published versions for 5 minutes, because GitHub allows 60
   requests an hour for each network. `--refresh` asks again. `GITHUB_TOKEN`, if set,
   raises the limit.
@@ -212,6 +213,7 @@ richiede [Rust](https://rustup.rs)) e `spark`.
   vengono saltate. Su Linux serve un ambiente desktop. `spark settings` dice dov'è il
   registro.
 - I colori si spengono con `NO_COLOR=1`, e da soli quando l'uscita va in un file.
+- Aggiungi `--json` a `spark`, `spark list`, `spark versions PRODUCT` o `spark settings` per un output JSON leggibile da programmi esterni.
 
 ### Aggiungere un prodotto
 
