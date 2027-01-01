@@ -81,6 +81,7 @@ them, as in the applications themselves.
 | `spiker-scoresheet` | Spiker Scoresheet | see below |
 | `spiker-scoreboard` | Spiker Scoreboard | see below |
 | `blueprint` | Blueprint | see below |
+| `spark-gui` | [SPARK GUI](https://github.com/KekkoTech-Software/SPARK-GUI) | see below |
 | `arianna` | [Arianna](https://github.com/KekkoTech-Software/arianna) | cargo, it takes [Rust](https://rustup.rs) |
 | `spark` | SPARK | replaces itself |
 
@@ -193,7 +194,7 @@ Poi apri un nuovo terminale e scrivi `spark`.
 Con `--beta` si considerano anche le versioni di prova. Chi ne ha già una continua a
 riceverle, come nelle applicazioni.
 
-I prodotti sono `spiker-scoresheet`, `spiker-scoreboard`, `blueprint`, `arianna` (che
+I prodotti sono `spiker-scoresheet`, `spiker-scoreboard`, `blueprint`, `spark-gui`, `arianna` (che
 richiede [Rust](https://rustup.rs)) e `spark`.
 
 ### Da sapere
